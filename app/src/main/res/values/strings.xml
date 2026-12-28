@@ -1,0 +1,14 @@
+<resources>
+    <string name="app_name">FocusTree</string>
+    <string name="onboarding_headline_prefix">Block distractions </string>
+    <string name="onboarding_headline_rest">and\nstudy better with FocusTree</string>
+    <string name="onboarding_cta">Get Started</string>
+    <string name="onboarding_footer">100% Free • No Ads • Built for Students</string>
+    <string name="bot_intro_title">Let\'s answer a few\nquestions before we focus!</string>
+    <string name="action_continue">Continue</string>
+    <string name="home_start_timer">Start focus timer</string>
+    <string name="nav_focus">Focus</string>
+    <string name="nav_schedule">Schedule</string>
+    <string name="nav_groups">Groups</string>
+    <string name="nav_blocks">Blocks</string>
+</resources>

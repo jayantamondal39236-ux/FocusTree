@@ -1,0 +1,6 @@
+{
+  "name": "FocusTree",
+  "description": "A 100% free focus timer, distraction blocker, streak tracker, and AI study coach inspired by Regain.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
