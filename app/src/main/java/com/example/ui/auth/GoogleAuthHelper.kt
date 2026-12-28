@@ -11,7 +11,6 @@ import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.NoCredentialException
-import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -37,12 +36,23 @@ fun Context?.findActivity(): Activity? {
 object GoogleAuthHelper {
     private const val TAG = "GoogleAuthHelper"
 
+    private fun resolveWebClientId(context: Context): String? {
+        val resId = context.resources.getIdentifier(
+            "default_web_client_id",
+            "string",
+            context.packageName
+        )
+        if (resId == 0) return null
+        return runCatching { context.getString(resId) }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() }
+    }
+
     suspend fun attemptAutoSignIn(context: Context): FirebaseUser? {
         val current = Firebase.auth.currentUser
         if (current != null) return current
         val activity = context.findActivity() ?: return null
-        val serverClientId = runCatching { context.getString(R.string.default_web_client_id) }
-            .getOrNull()?.takeIf { it.isNotBlank() } ?: return null
+        val serverClientId = resolveWebClientId(context) ?: return null
 
         return try {
             val googleIdOption = GetGoogleIdOption.Builder()
@@ -80,8 +90,7 @@ object GoogleAuthHelper {
     suspend fun signInWithGoogle(context: Context): Result<FirebaseUser> {
         val activity = context.findActivity()
             ?: return Result.failure(IllegalStateException("Unable to open Google Sign-In right now."))
-        val serverClientId = runCatching { context.getString(R.string.default_web_client_id) }
-            .getOrNull()?.takeIf { it.isNotBlank() }
+        val serverClientId = resolveWebClientId(context)
             ?: return Result.failure(IllegalStateException("Google Sign-In is not configured for this build."))
 
         return try {
