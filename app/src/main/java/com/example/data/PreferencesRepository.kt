@@ -34,7 +34,9 @@ data class FocusPreferences(
     val streakFreezesLeft: Int = 2,
     val bestStreakDays: Int = 0,
     val currentStreakDays: Int = 0,
-    val localModeSkipped: Boolean = false
+    val localModeSkipped: Boolean = false,
+    val blockedKeywords: String = "shorts,reels,memes,prank,gaming",
+    val floatingBubbleEnabled: Boolean = true
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -60,6 +62,8 @@ class PreferencesRepository(private val context: Context) {
         val BEST_STREAK_DAYS = intPreferencesKey("best_streak_days")
         val CURRENT_STREAK_DAYS = intPreferencesKey("current_streak_days")
         val LOCAL_MODE_SKIPPED = booleanPreferencesKey("local_mode_skipped")
+        val BLOCKED_KEYWORDS = stringPreferencesKey("blocked_keywords")
+        val FLOATING_BUBBLE_ENABLED = booleanPreferencesKey("floating_bubble_enabled")
     }
 
     val preferencesFlow: Flow<FocusPreferences> = context.dataStore.data.map { prefs ->
@@ -84,7 +88,9 @@ class PreferencesRepository(private val context: Context) {
             streakFreezesLeft = prefs[Keys.STREAK_FREEZES_LEFT] ?: 2,
             bestStreakDays = prefs[Keys.BEST_STREAK_DAYS] ?: 0,
             currentStreakDays = prefs[Keys.CURRENT_STREAK_DAYS] ?: 0,
-            localModeSkipped = prefs[Keys.LOCAL_MODE_SKIPPED] ?: false
+            localModeSkipped = prefs[Keys.LOCAL_MODE_SKIPPED] ?: false,
+            blockedKeywords = prefs[Keys.BLOCKED_KEYWORDS] ?: "shorts,reels,memes,prank,gaming",
+            floatingBubbleEnabled = prefs[Keys.FLOATING_BUBBLE_ENABLED] ?: true
         )
     }
 
@@ -127,8 +133,18 @@ class PreferencesRepository(private val context: Context) {
                 "blockWebsites" -> prefs[Keys.BLOCK_WEBSITES] = value
                 "blockKeywords" -> prefs[Keys.BLOCK_KEYWORDS] = value
                 "focusLock" -> prefs[Keys.FOCUS_LOCK] = value
+                "floatingBubbleEnabled" -> prefs[Keys.FLOATING_BUBBLE_ENABLED] = value
             }
         }
+    }
+
+    suspend fun setBlockedKeywords(csv: String) {
+        val cleaned = csv.split(",")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinctBy { it.lowercase() }
+            .joinToString(",")
+        context.dataStore.edit { it[Keys.BLOCKED_KEYWORDS] = cleaned }
     }
 
     suspend fun updateStreak(current: Int, best: Int) {

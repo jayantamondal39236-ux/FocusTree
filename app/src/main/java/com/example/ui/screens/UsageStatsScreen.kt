@@ -91,7 +91,7 @@ import java.util.Locale
 @Composable
 fun UsageStatsScreen(
     usageSummary: UsageSummaryData,
-    onRefreshUsage: () -> Unit,
+    onRefreshUsage: (dayOffset: Int) -> Unit,
     onBack: () -> Unit,
     onOpenHelp: () -> Unit
 ) {
@@ -99,15 +99,17 @@ fun UsageStatsScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    LaunchedEffect(Unit) {
-        onRefreshUsage()
+    var selectedDayOffset by remember { mutableStateOf(usageSummary.selectedDayOffset) }
+
+    LaunchedEffect(selectedDayOffset) {
+        onRefreshUsage(selectedDayOffset)
     }
 
-    // Crucial: immediately re-check Usage Access and reload screen time when returning from Android Settings!
-    DisposableEffect(lifecycleOwner) {
+    // Immediately re-check Usage Access and reload screen time when returning from Android Settings
+    DisposableEffect(lifecycleOwner, selectedDayOffset) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                onRefreshUsage()
+                onRefreshUsage(selectedDayOffset)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -119,9 +121,13 @@ fun UsageStatsScreen(
     var searchQuery by remember { mutableStateOf("") }
     var widgetMessageShown by remember { mutableStateOf(false) }
 
-    val todayLabel = remember {
+    val dateLabel = usageSummary.selectedDateLabel.ifBlank {
         "Today - " + SimpleDateFormat("EEE, d MMM", Locale.US).format(Date())
     }
+    val displayTotal = if (selectedTab == "Weekly") usageSummary.weeklyTotalMinutes else usageSummary.totalMinutes
+    val displayDist = if (selectedTab == "Weekly") usageSummary.weeklyDistractingMinutes else usageSummary.distractingMinutes
+    val displayProd = if (selectedTab == "Weekly") usageSummary.weeklyProductiveMinutes else usageSummary.productiveMinutes
+    val displayOthers = if (selectedTab == "Weekly") usageSummary.weeklyOthersMinutes else usageSummary.othersMinutes
 
     val filteredApps = remember(usageSummary.appItems, selectedFilter, searchQuery) {
         usageSummary.appItems.filter { item ->
@@ -303,7 +309,7 @@ fun UsageStatsScreen(
                                         color = LimeBright
                                     )
                                 }
-                                IconButton(onClick = onRefreshUsage) {
+                                IconButton(onClick = { onRefreshUsage(selectedDayOffset) }) {
                                     Icon(Icons.Filled.Refresh, contentDescription = "Refresh stats", tint = LimeBright)
                                 }
                             }
@@ -311,48 +317,77 @@ fun UsageStatsScreen(
                     }
                 }
 
-                // Total time & date row
+                // Total time & working Previous / Next day selector
                 item {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(onClick = onRefreshUsage) {
-                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous", tint = TextSecondary)
+                        IconButton(
+                            onClick = {
+                                if (selectedDayOffset > -14) selectedDayOffset -= 1
+                            },
+                            enabled = selectedTab == "Daily" && selectedDayOffset > -14,
+                            modifier = Modifier.testTag("stats_prev_day_button")
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                contentDescription = "Previous day",
+                                tint = if (selectedTab == "Daily" && selectedDayOffset > -14) TextPrimary else TextMuted
+                            )
                         }
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
-                                text = formatMinutesCompact(usageSummary.totalMinutes),
+                                text = formatMinutesCompact(displayTotal),
                                 style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold),
                                 color = TextPrimary
                             )
                             Text(
-                                text = todayLabel,
+                                text = if (selectedTab == "Weekly") "This Week Total" else dateLabel,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = TextSecondary
                             )
                         }
-                        IconButton(onClick = onRefreshUsage) {
-                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next", tint = TextSecondary)
+                        IconButton(
+                            onClick = {
+                                if (selectedDayOffset < 0) selectedDayOffset += 1
+                            },
+                            enabled = selectedTab == "Daily" && selectedDayOffset < 0,
+                            modifier = Modifier.testTag("stats_next_day_button")
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = "Next day",
+                                tint = if (selectedTab == "Daily" && selectedDayOffset < 0) TextPrimary else TextMuted
+                            )
                         }
                     }
                 }
 
-                // Stacked bar chart matching PDF Page 12
+                // Stacked bar chart — tap any past day bar to jump straight to that day's apps!
                 item {
-                    StackedUsageBarChart(bars = usageSummary.weeklyBars)
+                    StackedUsageBarChart(
+                        bars = usageSummary.weeklyBars,
+                        selectedDayOffset = if (selectedTab == "Daily") selectedDayOffset else null,
+                        onSelectDay = { offset ->
+                            if (offset <= 0) {
+                                selectedTab = "Daily"
+                                selectedDayOffset = offset
+                            }
+                        }
+                    )
                 }
 
-                // Category breakdown row matching PDF Page 12
+                // Category breakdown row matching Daily or Weekly tab
                 item {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        StatDotColumn(DistractingOrange, formatMinutesCompact(usageSummary.distractingMinutes), "Distracting")
-                        StatDotColumn(ProductiveGreen, formatMinutesCompact(usageSummary.productiveMinutes), "Productive")
-                        StatDotColumn(OthersGrey, formatMinutesCompact(usageSummary.othersMinutes), "Others")
+                        StatDotColumn(DistractingOrange, formatMinutesCompact(displayDist), "Distracting")
+                        StatDotColumn(ProductiveGreen, formatMinutesCompact(displayProd), "Productive")
+                        StatDotColumn(OthersGrey, formatMinutesCompact(displayOthers), "Others")
                     }
                 }
 
@@ -463,8 +498,14 @@ fun UsageStatsScreen(
 }
 
 @Composable
-private fun StackedUsageBarChart(bars: List<DayUsageBar>) {
-    val safeBars = if (bars.size == 7) bars else listOf("M", "T", "W", "T", "F", "S", "S").map { DayUsageBar(it, 0, 0, 0) }
+private fun StackedUsageBarChart(
+    bars: List<DayUsageBar>,
+    selectedDayOffset: Int?,
+    onSelectDay: (Int) -> Unit
+) {
+    val safeBars = if (bars.size == 7) bars else listOf("M", "T", "W", "T", "F", "S", "S").mapIndexed { idx, it ->
+        DayUsageBar(it, idx - 6, 0, 0, 0)
+    }
     val maxMinutes = (safeBars.maxOfOrNull { it.distractingMinutes + it.productiveMinutes + it.othersMinutes } ?: 60)
         .coerceAtLeast(120)
     val maxHoursLabel = "${(maxMinutes + 59) / 60}h"
@@ -555,13 +596,30 @@ private fun StackedUsageBarChart(bars: List<DayUsageBar>) {
                 .padding(start = 28.dp)
         ) {
             safeBars.forEach { b ->
-                Text(
-                    text = b.dayLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = TextSecondary,
-                    modifier = Modifier.weight(1f),
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                )
+                val isSelected = selectedDayOffset != null && b.dayOffset == selectedDayOffset
+                val isFuture = b.dayOffset > 0
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (isSelected) LimeBright.copy(alpha = 0.16f) else Color.Transparent)
+                        .clickable(enabled = !isFuture) { onSelectDay(b.dayOffset) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = b.dayLabel,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                        ),
+                        color = when {
+                            isSelected -> LimeBright
+                            isFuture -> TextMuted.copy(alpha = 0.45f)
+                            else -> TextSecondary
+                        },
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                    )
+                }
             }
         }
     }

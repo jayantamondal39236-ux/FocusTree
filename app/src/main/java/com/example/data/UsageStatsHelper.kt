@@ -10,28 +10,38 @@ import android.net.Uri
 import android.os.Build
 import android.os.Process
 import android.provider.Settings
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Locale
 
 data class AppUsageItem(
     val appName: String,
     val packageName: String,
     val minutes: Int,
+    val exactMs: Long = minutes * 60_000L,
     val category: String, // "Distracting", "Productive", "Others"
     val iconKey: String
 )
 
 data class UsageSummaryData(
     val hasUsagePermission: Boolean,
+    val selectedDayOffset: Int = 0, // 0 = Today, -1 = Yesterday, etc.
+    val selectedDateLabel: String = "",
     val totalMinutes: Int,
     val distractingMinutes: Int,
     val productiveMinutes: Int,
     val othersMinutes: Int,
     val weeklyBars: List<DayUsageBar>,
+    val weeklyTotalMinutes: Int = 0,
+    val weeklyDistractingMinutes: Int = 0,
+    val weeklyProductiveMinutes: Int = 0,
+    val weeklyOthersMinutes: Int = 0,
     val appItems: List<AppUsageItem>
 )
 
 data class DayUsageBar(
     val dayLabel: String,
+    val dayOffset: Int, // relative to today (<= 0)
     val distractingMinutes: Int,
     val productiveMinutes: Int,
     val othersMinutes: Int
@@ -79,54 +89,88 @@ object UsageStatsHelper {
     }
 
     /**
-     * Accurately computes foreground duration per package for [startTime, endTime]
-     * using UsageEvents pairing (reliable across ColorOS / Realme / Samsung / Pixel),
-     * falling back to queryUsageStats(INTERVAL_DAILY) if events are empty.
+     * Screen-state-aware foreground timer pairing:
+     * - Tracks the single active foreground package at a time (closing previous on switch!)
+     * - Immediately closes active usage on SCREEN_NON_INTERACTIVE, KEYGUARD_SHOWN, or DEVICE_SHUTDOWN
+     *   so locked/sleeping phone hours NEVER inflate screen time!
+     * - Reuses the exact same calculation for Today, past days, and weekly chart bars.
      */
-    private fun queryForegroundMsMap(
+    private fun queryAccurateForegroundMsMap(
         usm: UsageStatsManager,
         startTime: Long,
-        endTime: Long
+        endTime: Long,
+        isToday: Boolean
     ): Map<String, Long> {
         val totals = linkedMapOf<String, Long>()
-        val openSince = mutableMapOf<String, Long>()
+        var currentPkg: String? = null
+        var currentStartMs = 0L
+        var screenOn = true
 
+        // Query a tiny look-back window before midnight so we know if screen was already on/off
         val events = runCatching { usm.queryEvents(startTime, endTime) }.getOrNull()
         if (events != null) {
             val ev = UsageEvents.Event()
             while (events.hasNextEvent()) {
                 events.getNextEvent(ev)
-                val pkg = ev.packageName ?: continue
+                val ts = ev.timeStamp.coerceIn(startTime, endTime)
                 when (ev.eventType) {
+                    UsageEvents.Event.SCREEN_NON_INTERACTIVE,
+                    UsageEvents.Event.KEYGUARD_SHOWN,
+                    UsageEvents.Event.DEVICE_SHUTDOWN -> {
+                        if (currentPkg != null && currentStartMs > 0L && ts > currentStartMs) {
+                            val delta = (ts - currentStartMs).coerceAtMost(3 * 3_600_000L)
+                            totals[currentPkg!!] = (totals[currentPkg!!] ?: 0L) + delta
+                        }
+                        currentPkg = null
+                        currentStartMs = 0L
+                        screenOn = false
+                    }
+                    UsageEvents.Event.SCREEN_INTERACTIVE,
+                    UsageEvents.Event.KEYGUARD_HIDDEN -> {
+                        screenOn = true
+                    }
                     UsageEvents.Event.ACTIVITY_RESUMED -> {
-                        openSince[pkg] = ev.timeStamp
+                        val pkg = ev.packageName ?: continue
+                        // Close previous foreground app cleanly before switching
+                        if (currentPkg != null && currentStartMs > 0L && ts > currentStartMs) {
+                            val delta = (ts - currentStartMs).coerceAtMost(3 * 3_600_000L)
+                            totals[currentPkg!!] = (totals[currentPkg!!] ?: 0L) + delta
+                        }
+                        if (screenOn) {
+                            currentPkg = pkg
+                            currentStartMs = ts
+                        }
                     }
                     UsageEvents.Event.ACTIVITY_PAUSED,
                     UsageEvents.Event.ACTIVITY_STOPPED -> {
-                        val started = openSince.remove(pkg)
-                        if (started != null && ev.timeStamp > started) {
-                            val delta = (ev.timeStamp - started).coerceAtMost(4 * 3_600_000L)
+                        val pkg = ev.packageName ?: continue
+                        if (currentPkg == pkg && currentStartMs > 0L && ts > currentStartMs) {
+                            val delta = (ts - currentStartMs).coerceAtMost(3 * 3_600_000L)
                             totals[pkg] = (totals[pkg] ?: 0L) + delta
+                            currentPkg = null
+                            currentStartMs = 0L
                         }
                     }
                 }
             }
-            // Close any session currently open in the foreground up to now
-            openSince.forEach { (pkg, started) ->
-                if (endTime > started) {
-                    val delta = (endTime - started).coerceAtMost(4 * 3_600_000L)
-                    totals[pkg] = (totals[pkg] ?: 0L) + delta
-                }
+
+            // Only count the currently open session up to "now" when inspecting Today & screen is on
+            if (isToday && screenOn && currentPkg != null && currentStartMs > 0L && endTime > currentStartMs) {
+                val delta = (endTime - currentStartMs).coerceAtMost(2 * 3_600_000L)
+                totals[currentPkg!!] = (totals[currentPkg!!] ?: 0L) + delta
             }
         }
 
+        // Only fall back to INTERVAL_DAILY if queryEvents returned nothing at all (older OEM builds)
         if (totals.isEmpty()) {
             val stats = runCatching {
                 usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, startTime, endTime)
             }.getOrNull().orEmpty()
             stats.forEach { stat ->
-                if (stat.totalTimeInForeground > 0L) {
-                    totals[stat.packageName] = (totals[stat.packageName] ?: 0L) + stat.totalTimeInForeground
+                // Guard against stale multi-day buckets outside requested range
+                if (stat.lastTimeUsed in startTime..endTime && stat.totalTimeInForeground > 0L) {
+                    val capped = stat.totalTimeInForeground.coerceAtMost(endTime - startTime)
+                    totals[stat.packageName] = (totals[stat.packageName] ?: 0L) + capped
                 }
             }
         }
@@ -136,35 +180,64 @@ object UsageStatsHelper {
     fun getAppUsageTodayMinutes(context: Context, packageName: String): Int {
         if (!hasUsageAccess(context)) return 0
         val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return 0
-        val (start, end) = todayBounds()
-        val ms = queryForegroundMsMap(usm, start, end)[packageName] ?: 0L
+        val (start, end) = dayBounds(0)
+        val ms = queryAccurateForegroundMsMap(usm, start, end, isToday = true)[packageName] ?: 0L
         return (ms / 60_000L).toInt()
     }
 
-    private fun todayBounds(): Pair<Long, Long> {
+    private fun dayBounds(dayOffset: Int): Pair<Long, Long> {
+        val now = System.currentTimeMillis()
         val cal = Calendar.getInstance()
-        val endTime = cal.timeInMillis
+        cal.add(Calendar.DAY_OF_YEAR, dayOffset)
         cal.set(Calendar.HOUR_OF_DAY, 0)
         cal.set(Calendar.MINUTE, 0)
         cal.set(Calendar.SECOND, 0)
         cal.set(Calendar.MILLISECOND, 0)
-        return cal.timeInMillis to endTime
+        val start = cal.timeInMillis
+        val end = if (dayOffset == 0) {
+            now
+        } else {
+            start + 86_400_000L - 1L
+        }
+        return start to end
+    }
+
+    private fun formatDayLabel(dayOffset: Int): String {
+        val cal = Calendar.getInstance()
+        cal.add(Calendar.DAY_OF_YEAR, dayOffset)
+        val dateStr = SimpleDateFormat("EEE, d MMM", Locale.US).format(cal.time)
+        return when (dayOffset) {
+            0 -> "Today - $dateStr"
+            -1 -> "Yesterday - $dateStr"
+            else -> dateStr
+        }
     }
 
     fun loadUsageSummary(
         context: Context,
-        todayFocusMinutesFromDb: Int
+        todayFocusMinutesFromDb: Int,
+        dayOffset: Int = 0
     ): UsageSummaryData {
+        val safeOffset = dayOffset.coerceIn(-14, 0)
+        val dateLabel = formatDayLabel(safeOffset)
         val hasPerm = hasUsageAccess(context)
+
         if (!hasPerm) {
-            val prod = todayFocusMinutesFromDb.coerceAtLeast(0)
+            val prod = if (safeOffset == 0) todayFocusMinutesFromDb.coerceAtLeast(0) else 0
+            val bars = buildEmptyWeekWithToday(todayFocusMinutesFromDb.coerceAtLeast(0))
             return UsageSummaryData(
                 hasUsagePermission = false,
+                selectedDayOffset = safeOffset,
+                selectedDateLabel = dateLabel,
                 totalMinutes = prod,
                 distractingMinutes = 0,
                 productiveMinutes = prod,
                 othersMinutes = 0,
-                weeklyBars = buildEmptyWeekWithToday(prod),
+                weeklyBars = bars,
+                weeklyTotalMinutes = prod,
+                weeklyDistractingMinutes = 0,
+                weeklyProductiveMinutes = prod,
+                weeklyOthersMinutes = 0,
                 appItems = listOf(
                     AppUsageItem(
                         appName = "FocusTree Sessions",
@@ -179,53 +252,81 @@ object UsageStatsHelper {
 
         val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
         val pm = context.packageManager
-        val (startTime, endTime) = todayBounds()
+        val (startTime, endTime) = dayBounds(safeOffset)
 
-        val rawMap = queryForegroundMsMap(usm, startTime, endTime)
-            .filter { (pkg, ms) -> ms >= 10_000L && !pkg.contains("launcher") && pkg != "com.android.systemui" }
+        val rawMap = queryAccurateForegroundMsMap(usm, startTime, endTime, isToday = safeOffset == 0)
+            .filter { (pkg, ms) ->
+                ms >= 15_000L &&
+                    !pkg.contains("launcher", ignoreCase = true) &&
+                    pkg != "com.android.systemui" &&
+                    pkg != "com.google.android.inputmethod.latin"
+            }
+
+        var distMs = 0L
+        var prodMs = 0L
+        var otherMs = 0L
 
         val items = rawMap.entries
             .sortedByDescending { it.value }
             .map { (pkg, ms) ->
                 val label = resolveAppLabel(pm, pkg)
                 val cat = classify(pkg, label)
-                val iconKey = resolveIconKey(pkg)
+                when (cat) {
+                    "Distracting" -> distMs += ms
+                    "Productive" -> prodMs += ms
+                    else -> otherMs += ms
+                }
                 AppUsageItem(
                     appName = label,
                     packageName = pkg,
-                    minutes = ((ms + 30_000L) / 60_000L).toInt().coerceAtLeast(1),
+                    minutes = (ms / 60_000L).toInt().coerceAtLeast(if (ms >= 30_000L) 1 else 0),
+                    exactMs = ms,
                     category = cat,
-                    iconKey = iconKey
+                    iconKey = resolveIconKey(pkg)
                 )
             }
+            .filter { it.minutes >= 1 }
             .toMutableList()
 
-        // Always keep tracked FocusTree focus sessions visible even if app wasn't open long yet
-        if (todayFocusMinutesFromDb > 0 && items.none { it.packageName == context.packageName }) {
+        if (safeOffset == 0 && todayFocusMinutesFromDb > 0 && items.none { it.packageName == context.packageName }) {
+            prodMs += todayFocusMinutesFromDb * 60_000L
             items.add(
                 0,
                 AppUsageItem(
                     appName = "FocusTree Sessions",
                     packageName = context.packageName,
                     minutes = todayFocusMinutesFromDb,
+                    exactMs = todayFocusMinutesFromDb * 60_000L,
                     category = "Productive",
                     iconKey = "focustree"
                 )
             )
         }
 
-        val distracting = items.filter { it.category == "Distracting" }.sumOf { it.minutes }
-        val productive = items.filter { it.category == "Productive" }.sumOf { it.minutes }
-        val others = items.filter { it.category == "Others" }.sumOf { it.minutes }
+        // Convert exact summed ms to minutes cleanly (avoids rounding inflation!)
+        val distracting = (distMs / 60_000L).toInt()
+        val productive = (prodMs / 60_000L).toInt()
+        val others = (otherMs / 60_000L).toInt()
         val total = distracting + productive + others
+
+        val bars = buildWeeklyBars(usm, pm, context.packageName, todayFocusMinutesFromDb)
+        val wDist = bars.sumOf { it.distractingMinutes }
+        val wProd = bars.sumOf { it.productiveMinutes }
+        val wOther = bars.sumOf { it.othersMinutes }
 
         return UsageSummaryData(
             hasUsagePermission = true,
+            selectedDayOffset = safeOffset,
+            selectedDateLabel = dateLabel,
             totalMinutes = total,
             distractingMinutes = distracting,
             productiveMinutes = productive,
             othersMinutes = others,
-            weeklyBars = buildWeeklyBars(usm, distracting, productive, others),
+            weeklyBars = bars,
+            weeklyTotalMinutes = wDist + wProd + wOther,
+            weeklyDistractingMinutes = wDist,
+            weeklyProductiveMinutes = wProd,
+            weeklyOthersMinutes = wOther,
             appItems = items
         )
     }
@@ -264,50 +365,54 @@ object UsageStatsHelper {
         val labels = listOf("M", "T", "W", "T", "F", "S", "S")
         val todayIndex = ((Calendar.getInstance().get(Calendar.DAY_OF_WEEK) + 5) % 7)
         return labels.mapIndexed { idx, label ->
+            val offset = idx - todayIndex
             if (idx == todayIndex) {
-                DayUsageBar(label, 0, todayProd, 0)
+                DayUsageBar(label, offset, 0, todayProd, 0)
             } else {
-                DayUsageBar(label, 0, 0, 0)
+                DayUsageBar(label, offset, 0, 0, 0)
             }
         }
     }
 
     private fun buildWeeklyBars(
         usm: UsageStatsManager,
-        todayDist: Int,
-        todayProd: Int,
-        todayOthers: Int
+        pm: PackageManager,
+        selfPkg: String,
+        todayFocusMinsDb: Int
     ): List<DayUsageBar> {
         val labels = listOf("M", "T", "W", "T", "F", "S", "S")
         val todayIndex = ((Calendar.getInstance().get(Calendar.DAY_OF_WEEK) + 5) % 7)
-        val cal = Calendar.getInstance()
-        cal.set(Calendar.HOUR_OF_DAY, 0)
-        cal.set(Calendar.MINUTE, 0)
-        cal.set(Calendar.SECOND, 0)
-        cal.set(Calendar.MILLISECOND, 0)
-        cal.add(Calendar.DAY_OF_YEAR, -todayIndex)
 
         return labels.mapIndexed { idx, label ->
-            if (idx == todayIndex) {
-                DayUsageBar(label, todayDist, todayProd, todayOthers)
-            } else if (idx < todayIndex) {
-                val dayStart = cal.timeInMillis + idx * 86_400_000L
-                val dayEnd = dayStart + 86_399_999L
-                val dayMap = queryForegroundMsMap(usm, dayStart, dayEnd)
-                var d = 0; var p = 0; var o = 0
+            val offset = idx - todayIndex
+            if (offset > 0) {
+                DayUsageBar(label, offset, 0, 0, 0)
+            } else {
+                val (s, e) = dayBounds(offset)
+                val dayMap = queryAccurateForegroundMsMap(usm, s, e, isToday = offset == 0)
+                    .filter { (pkg, ms) ->
+                        ms >= 15_000L &&
+                            !pkg.contains("launcher", ignoreCase = true) &&
+                            pkg != "com.android.systemui"
+                    }
+                var dMs = 0L; var pMs = 0L; var oMs = 0L
                 dayMap.forEach { (pkg, ms) ->
-                    val mins = (ms / 60_000L).toInt()
-                    if (mins > 0) {
-                        when (classify(pkg, pkg)) {
-                            "Distracting" -> d += mins
-                            "Productive" -> p += mins
-                            else -> o += mins
-                        }
+                    when (classify(pkg, resolveAppLabel(pm, pkg))) {
+                        "Distracting" -> dMs += ms
+                        "Productive" -> pMs += ms
+                        else -> oMs += ms
                     }
                 }
-                DayUsageBar(label, d, p, o)
-            } else {
-                DayUsageBar(label, 0, 0, 0)
+                if (offset == 0 && todayFocusMinsDb > 0 && selfPkg !in dayMap) {
+                    pMs += todayFocusMinsDb * 60_000L
+                }
+                DayUsageBar(
+                    dayLabel = label,
+                    dayOffset = offset,
+                    distractingMinutes = (dMs / 60_000L).toInt(),
+                    productiveMinutes = (pMs / 60_000L).toInt(),
+                    othersMinutes = (oMs / 60_000L).toInt()
+                )
             }
         }
     }

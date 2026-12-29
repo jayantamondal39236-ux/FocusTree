@@ -31,12 +31,13 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Laptop
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SmartDisplay
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -123,8 +124,12 @@ fun ActiveFocusScreen(
     var showStrictWarning by remember { mutableStateOf(false) }
     var topPillPage by remember { mutableIntStateOf(0) }
 
+    val isStrictLocked = timerState.isStrictSessionActive &&
+        timerState.mode != TimerMode.STOPWATCH &&
+        timerState.remainingSeconds > 0
+
     BackHandler {
-        if (preferences.strictMode && timerState.isRunning) {
+        if (isStrictLocked) {
             showStrictWarning = true
         } else {
             showEndDialog = true
@@ -400,16 +405,16 @@ fun ActiveFocusScreen(
                         modifier = Modifier
                             .size(56.dp)
                             .clickable { showUltraSettingsSheet = true }
-                            .testTag("ultra_lock_button"),
+                            .testTag("ultra_tune_button"),
                         shape = CircleShape,
-                        color = Color(0xCC2C230C),
-                        border = BorderStroke(1.dp, FlameGold.copy(alpha = 0.5f))
+                        color = Color(0xCC142211),
+                        border = BorderStroke(1.dp, LimeBright.copy(alpha = 0.55f))
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = Icons.Filled.Lock,
+                                imageVector = Icons.Filled.Tune,
                                 contentDescription = "Ultra Focus Settings",
-                                tint = FlameGold,
+                                tint = LimeBright,
                                 modifier = Modifier.size(24.dp)
                             )
                         }
@@ -421,13 +426,7 @@ fun ActiveFocusScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(60.dp)
-                            .clickable {
-                                if (preferences.strictMode) {
-                                    showStrictWarning = true
-                                } else {
-                                    onTogglePauseResume()
-                                }
-                            }
+                            .clickable { onTogglePauseResume() }
                             .testTag("pause_timer_button"),
                         shape = RoundedCornerShape(30.dp),
                         color = Color(0xCC0D170E),
@@ -435,7 +434,7 @@ fun ActiveFocusScreen(
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Text(
-                                text = "Pause",
+                                text = if (isStrictLocked) "Pause (Strict Locked)" else "Pause",
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = Color.White
                             )
@@ -446,19 +445,46 @@ fun ActiveFocusScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Button(
-                            onClick = { showEndDialog = true },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(60.dp)
-                                .testTag("end_session_button"),
-                            shape = RoundedCornerShape(30.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xCC1E1717),
-                                contentColor = Color.White
-                            )
-                        ) {
-                            Text("End Session", style = MaterialTheme.typography.titleSmall)
+                        // In True Strict Mode, End Session is completely locked out until timer hits 00:00!
+                        if (!isStrictLocked) {
+                            Button(
+                                onClick = { showEndDialog = true },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(60.dp)
+                                    .testTag("end_session_button"),
+                                shape = RoundedCornerShape(30.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xCC1E1717),
+                                    contentColor = Color.White
+                                )
+                            ) {
+                                Text("End Session", style = MaterialTheme.typography.titleSmall)
+                            }
+                        } else {
+                            Surface(
+                                shape = RoundedCornerShape(30.dp),
+                                color = Color(0xCC241F12),
+                                border = BorderStroke(1.dp, FlameGold.copy(alpha = 0.4f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(60.dp)
+                                    .clickable { showStrictWarning = true }
+                            ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Shield,
+                                        contentDescription = null,
+                                        tint = FlameGold,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Strict Locked", color = FlameGold, style = MaterialTheme.typography.titleSmall)
+                                }
+                            }
                         }
                         Button(
                             onClick = onTogglePauseResume,
@@ -670,18 +696,31 @@ fun ActiveFocusScreen(
                     }
                 }
 
-                UltraSettingRow(
-                    icon = Icons.Filled.Bolt,
-                    title = "Strict mode",
-                    subtitle = "You cannot quit till timer ends",
-                    checked = preferences.strictMode,
-                    onCheckedChange = { onToggleSetting("strictMode", it) }
-                )
+                // Strict Mode hidden in Stopwatch mode & cannot be disabled mid-session once active!
+                if (timerState.mode != TimerMode.STOPWATCH) {
+                    UltraSettingRow(
+                        icon = Icons.Filled.Bolt,
+                        title = "Strict mode",
+                        subtitle = if (isStrictLocked) {
+                            "Locked ON until countdown finishes"
+                        } else {
+                            "Cannot quit early till timer reaches 00:00"
+                        },
+                        checked = isStrictLocked || preferences.strictMode,
+                        onCheckedChange = {
+                            if (isStrictLocked) {
+                                showStrictWarning = true
+                            } else {
+                                onToggleSetting("strictMode", it)
+                            }
+                        }
+                    )
+                }
 
                 UltraSettingRow(
                     icon = Icons.Filled.SmartDisplay,
                     title = "YouTube Study Mode",
-                    subtitle = null,
+                    subtitle = "Blocks Shorts & Home feed; keeps Search & videos open",
                     highlightChip = "Students' favorite feature",
                     checked = preferences.youtubeStudyMode,
                     onCheckedChange = { onToggleSetting("youtubeStudyMode", it) }
@@ -690,7 +729,7 @@ fun ActiveFocusScreen(
                 UltraSettingRow(
                     icon = Icons.Filled.DeleteForever,
                     title = "Uninstall Protection",
-                    subtitle = "Helps keep FocusTree active while studying",
+                    subtitle = "Blocks uninstalling FocusTree during focus & protection",
                     checked = preferences.uninstallProtection,
                     onCheckedChange = { onToggleSetting("uninstallProtection", it) }
                 )
@@ -698,7 +737,7 @@ fun ActiveFocusScreen(
                 UltraSettingRow(
                     icon = Icons.Filled.NotificationsOff,
                     title = "Block Notifications",
-                    subtitle = "Silence distracting alerts during sessions",
+                    subtitle = "Silence distracting alerts via Do Not Disturb",
                     checked = preferences.blockNotifications,
                     onCheckedChange = { onToggleSetting("blockNotifications", it) }
                 )
@@ -706,7 +745,7 @@ fun ActiveFocusScreen(
                 UltraSettingRow(
                     icon = Icons.Filled.Home,
                     title = "Block home screen",
-                    subtitle = null,
+                    subtitle = "Returns you smoothly to FocusTree if you leave",
                     checked = preferences.blockHomeScreen,
                     onCheckedChange = { onToggleSetting("blockHomeScreen", it) }
                 )
@@ -718,10 +757,10 @@ fun ActiveFocusScreen(
         AlertDialog(
             onDismissRequest = { showStrictWarning = false },
             containerColor = ObsidianSurface,
-            title = { Text("Strict Mode is Active", color = TextPrimary) },
+            title = { Text("Strict Mode is Locked", color = TextPrimary) },
             text = {
                 Text(
-                    "Stay locked in! Strict mode prevents pausing or leaving until your timer finishes. You can turn off Strict Mode in Ultra Focus Settings (lock icon) if you have an emergency.",
+                    "You can pause or take a short break, but Strict Mode cannot be turned off or ended until your countdown reaches 00:00 automatically.",
                     color = TextSecondary
                 )
             },
@@ -731,15 +770,6 @@ fun ActiveFocusScreen(
                     colors = ButtonDefaults.buttonColors(containerColor = LimeBright, contentColor = OnWhiteButton)
                 ) {
                     Text("Keep Focusing")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    showStrictWarning = false
-                    onToggleSetting("strictMode", false)
-                    onEndSession()
-                }) {
-                    Text("Disable & End", color = TextSecondary)
                 }
             }
         )

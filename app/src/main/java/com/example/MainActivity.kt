@@ -30,8 +30,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.firebase.configureAppCheck
 import com.example.firebase.isFirebaseInitialized
+import com.example.timer.FocusTimerService
+import com.example.timer.FocusTimerStateHolder
 import com.example.ui.MainTab
 import com.example.ui.MainViewModel
+import com.example.ui.TimerMode
 import com.example.ui.auth.GoogleAuthHelper
 import com.example.ui.components.FloatingBottomDock
 import com.example.ui.screens.ActiveFocusScreen
@@ -233,11 +236,24 @@ private fun FocusTreeApp(
     val isAiSheetOpen by viewModel.isAiSheetOpen.collectAsStateWithLifecycle()
     val cloudSyncState by viewModel.cloudSyncState.collectAsStateWithLifecycle()
 
+    val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.onAppResumed()
+            when (event) {
+                Lifecycle.Event.ON_START -> {
+                    FocusTimerStateHolder.setAppInForeground(true)
+                    FocusTimerService.sendAction(context, FocusTimerService.ACTION_SYNC_OVERLAY)
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    FocusTimerStateHolder.setAppInForeground(true)
+                    viewModel.onAppResumed()
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    FocusTimerStateHolder.setAppInForeground(false)
+                    FocusTimerService.sendAction(context, FocusTimerService.ACTION_SYNC_OVERLAY)
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -318,8 +334,10 @@ private fun FocusTreeApp(
                     onToggleSetting = { k, v -> viewModel.toggleSetting(k, v) },
                     onOpenAiCoach = { prompt -> viewModel.openAiSheet(prompt) },
                     onNavigateToBlocks = {
-                        viewModel.endFocusSessionEarly()
-                        selectedTab = MainTab.BLOCKS
+                        if (!(timerState.isStrictSessionActive && timerState.mode != TimerMode.STOPWATCH && timerState.remainingSeconds > 0)) {
+                            viewModel.endFocusSessionEarly()
+                            selectedTab = MainTab.BLOCKS
+                        }
                     },
                     onEndSession = { viewModel.endFocusSessionEarly() }
                 )
@@ -341,7 +359,7 @@ private fun FocusTreeApp(
             overlayScreen == OverlayScreen.USAGE_STATS -> {
                 UsageStatsScreen(
                     usageSummary = usageSummary,
-                    onRefreshUsage = { viewModel.refreshUsageStats() },
+                    onRefreshUsage = { dayOffset -> viewModel.refreshUsageStats(dayOffset = dayOffset) },
                     onBack = { overlayScreen = OverlayScreen.NONE },
                     onOpenHelp = {
                         viewModel.openAiSheet("Give me 3 tips to cut down my distracting screen time today based on healthy student habits.")
@@ -400,9 +418,12 @@ private fun FocusTreeApp(
                         MainTab.BLOCKS -> BlocksScreen(
                             preferences = preferences,
                             blockedApps = blockedApps,
+                            isFocusSessionActive = timerState.isActiveScreenOpen && timerState.isRunning && !timerState.isBreakMode,
                             onToggleAppLimit = { viewModel.toggleAppLimit(it) },
+                            onUpdateAppLimitMinutes = { app, mins -> viewModel.updateAppLimitMinutes(app, mins) },
                             onAddCustomApp = { name, mins, cat -> viewModel.addCustomBlockedApp(name, mins, cat) },
                             onToggleSetting = { k, v -> viewModel.toggleSetting(k, v) },
+                            onUpdateBlockedKeywords = { csv -> viewModel.setBlockedKeywords(csv) },
                             onOpenHelp = {
                                 viewModel.openAiSheet("Explain how App Limits, Block Shorts/Reels, and Website blocking work in FocusTree (all 100% free).")
                             }
@@ -428,6 +449,7 @@ private fun FocusTreeApp(
                 onSelectMinutes = { viewModel.setPlannedFocusMinutes(it) },
                 onSelectBreaks = { viewModel.setPlannedBreaks(it) },
                 onToggleUltraFocus = { viewModel.toggleUltraFocus() },
+                onToggleStrictForSession = { viewModel.toggleStrictForSession() },
                 onOpenBlockedApps = {
                     showStartTimerSheet = false
                     selectedTab = MainTab.BLOCKS
@@ -439,11 +461,12 @@ private fun FocusTreeApp(
             )
         }
 
-        // Sprout AI Study Coach Streaming Sheet (Real Gemini via Firebase AI Logic)
+        // Sprout AI Study Coach Streaming Sheet (Real Gemini via Firebase AI Logic + Built-in Offline Guide)
         if (isAiSheetOpen) {
             AiCoachSheet(
                 messages = chatMessages,
                 aiState = aiState,
+                isLiveAiAvailable = firebaseReady,
                 onDismiss = { viewModel.closeAiSheet() },
                 onSendMessage = { viewModel.sendAiMessage(it) },
                 onClearError = { viewModel.clearAiError() },

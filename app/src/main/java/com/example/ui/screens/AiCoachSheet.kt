@@ -77,6 +77,7 @@ private val quickPrompts = listOf(
 fun AiCoachSheet(
     messages: List<ChatMessageEntity>,
     aiState: AiCoachUiState,
+    isLiveAiAvailable: Boolean = true,
     onDismiss: () -> Unit,
     onSendMessage: (String) -> Unit,
     onClearError: () -> Unit,
@@ -134,7 +135,11 @@ fun AiCoachSheet(
                             }
                         }
                         Text(
-                            text = "English • বাংলা • Always here to guide you",
+                            text = if (isLiveAiAvailable) {
+                                "English • বাংলা • Live AI Study Coach"
+                            } else {
+                                "English • বাংলা • Offline Study Guide"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
@@ -153,6 +158,23 @@ fun AiCoachSheet(
             }
 
             HorizontalDivider(color = ObsidianBorder.copy(alpha = 0.6f))
+
+            if (!isLiveAiAvailable) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = ForestChipBg.copy(alpha = 0.65f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp)
+                ) {
+                    Text(
+                        text = "Offline Guide active — add GOOGLE_SERVICES_JSON in GitHub Secrets for live AI.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = LimeBright.copy(alpha = 0.92f),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
+            }
 
             // Messages List
             LazyColumn(
@@ -190,7 +212,11 @@ fun AiCoachSheet(
                 }
 
                 items(messages, key = { it.id }) { msg ->
-                    ChatBubble(isUser = msg.role == "user", text = msg.text)
+                    ChatBubble(
+                        isUser = msg.role == "user",
+                        isOfflineGuide = msg.role == "model_offline",
+                        text = msg.text
+                    )
                 }
 
                 if (aiState is AiCoachUiState.Loading) {
@@ -329,7 +355,11 @@ fun AiCoachSheet(
 }
 
 @Composable
-private fun ChatBubble(isUser: Boolean, text: String) {
+private fun ChatBubble(
+    isUser: Boolean,
+    text: String,
+    isOfflineGuide: Boolean = false
+) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start,
@@ -339,21 +369,39 @@ private fun ChatBubble(isUser: Boolean, text: String) {
             SproutAvatar(size = 28.dp, modifier = Modifier.padding(top = 4.dp))
             Spacer(modifier = Modifier.width(8.dp))
         }
-        Surface(
-            shape = RoundedCornerShape(
-                topStart = 18.dp,
-                topEnd = 18.dp,
-                bottomStart = if (isUser) 18.dp else 4.dp,
-                bottomEnd = if (isUser) 4.dp else 18.dp
-            ),
-            color = if (isUser) ForestChipBg else ObsidianSurfaceHigh
+        Column(
+            horizontalAlignment = if (isUser) Alignment.End else Alignment.Start
         ) {
-            Text(
-                text = text,
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (isUser) LimeBright else TextPrimary,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-            )
+            if (isOfflineGuide && !isUser) {
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = ForestChipBg,
+                    modifier = Modifier.padding(bottom = 4.dp)
+                ) {
+                    Text(
+                        text = "Offline Guide",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                        color = LimeBright,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
+            Surface(
+                shape = RoundedCornerShape(
+                    topStart = 18.dp,
+                    topEnd = 18.dp,
+                    bottomStart = if (isUser) 18.dp else 4.dp,
+                    bottomEnd = if (isUser) 4.dp else 18.dp
+                ),
+                color = if (isUser) ForestChipBg else ObsidianSurfaceHigh
+            ) {
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (isUser) LimeBright else TextPrimary,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                )
+            }
         }
     }
 }

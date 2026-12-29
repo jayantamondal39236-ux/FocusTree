@@ -1,26 +1,31 @@
 package com.example.blocker
 
 import android.accessibilityservice.AccessibilityService
+import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Toast
+import com.example.MainActivity
 import com.example.data.UsageStatsHelper
 
 /**
- * Real Android AccessibilityService powering FocusTree's 100% free blocker:
- * - Blocks distracting apps during active focus sessions
- * - Enforces daily app limits (when Usage Access is granted)
- * - Blocks YouTube Shorts while keeping normal study videos playable (YouTube Study Mode)
- * - Blocks Instagram Reels & Facebook Reels
- * - Blocks distracting social websites in common mobile browsers
+ * Full real Android AccessibilityService powering FocusTree (100% free):
+ * 1. Uninstall Protection — blocks App Info / Uninstall dialogs targeting FocusTree
+ * 2. Active Focus & Scheduled Auto-Focus App Blocking
+ * 3. Block Home Screen — returns student smoothly back to FocusTree during active focus
+ * 4. Daily App Limits via accurate UsageStatsHelper
+ * 5. YouTube Study Mode — blocks Shorts AND distracting Home feed while keeping Search & videos open!
+ * 6. Instagram Reels & Facebook Reels blocking
+ * 7. Website & Keyword Shield across major mobile browsers + YouTube Search
  */
 class FocusBlockerService : AccessibilityService() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var lastToastMs = 0L
     private var lastActionMs = 0L
+    private var lastHomeBounceMs = 0L
     private val lastLimitCheckByPkg = mutableMapOf<String, Long>()
     private val blockedLimitCache = mutableMapOf<String, Boolean>()
 
@@ -36,14 +41,28 @@ class FocusBlockerService : AccessibilityService() {
             "com.microsoft.emmx",
             "com.sec.android.app.sbrowser",
             "com.opera.browser",
-            "com.opera.mini.native"
+            "com.opera.mini.native",
+            "com.heytap.browser",
+            "com.coloros.browser",
+            "com.mi.globalbrowser"
+        )
+
+        private val UNINSTALL_PACKAGES = setOf(
+            "com.android.settings",
+            "com.android.packageinstaller",
+            "com.google.android.packageinstaller",
+            "com.coloros.safecenter",
+            "com.oplus.safecenter",
+            "com.miui.securitycenter"
         )
 
         private val BLOCKED_SITE_KEYWORDS = listOf(
             "youtube.com/shorts",
             "m.youtube.com/shorts",
             "instagram.com/reels",
+            "instagram.com",
             "facebook.com/reel",
+            "facebook.com",
             "tiktok.com",
             "reddit.com",
             "x.com",
@@ -56,6 +75,14 @@ class FocusBlockerService : AccessibilityService() {
             "com.google.android.youtube:id/reel_player_overlay_container",
             "com.google.android.youtube:id/reel_watch_fragment_root",
             "com.google.android.youtube:id/shorts_container"
+        )
+
+        private val YT_VIDEO_OR_SEARCH_IDS = listOf(
+            "com.google.android.youtube:id/watch_player",
+            "com.google.android.youtube:id/player_fragment_container",
+            "com.google.android.youtube:id/watch_while_time_bar_view",
+            "com.google.android.youtube:id/search_edit_text",
+            "com.google.android.youtube:id/search_box"
         )
 
         private val IG_REELS_VIEW_IDS = listOf(
@@ -71,7 +98,6 @@ class FocusBlockerService : AccessibilityService() {
 
         private val SYSTEM_SAFE_PACKAGES = setOf(
             "com.android.systemui",
-            "com.android.settings",
             "com.google.android.inputmethod.latin",
             "com.android.phone",
             "com.android.server.telecom"
@@ -85,24 +111,55 @@ class FocusBlockerService : AccessibilityService() {
 
         val config = BlockerStateStore.readConfig(this)
         val now = SystemClock.elapsedRealtime()
-        // Prevent action spam loops while leaving the blocked screen
-        if (now - lastActionMs < 650L) return
+        if (now - lastActionMs < 600L) return
 
-        // 1. Active Focus Session full app block (keeps YouTube allowed if YouTube Study Mode is ON)
-        if (config.isFocusSessionActive && pkg in config.blockedPackages) {
-            val allowYoutubeForStudy = (pkg == YT_PACKAGE && config.youtubeStudyMode)
-            if (!allowYoutubeForStudy) {
+        val focusShieldOn = config.isAnyFocusShieldActive()
+        val root = rootInActiveWindow
+
+        // 1. Real Uninstall Protection (guard App Info & Uninstall confirmation targeting FocusTree)
+        if ((config.uninstallProtection || config.isStrictSession) && pkg in UNINSTALL_PACKAGES && root != null) {
+            if (isTryingToUninstallFocusTree(root)) {
                 lastActionMs = now
                 performGlobalAction(GLOBAL_ACTION_HOME)
-                showThrottledToast("FocusTree blocked ${friendlyName(pkg)} during your session")
+                showThrottledToast("FocusTree Uninstall Protection is active!")
                 return
             }
         }
 
-        // 2. Daily App Limit enforcement (real usage via UsageStatsManager)
+        // Skip normal Settings screens unless trying to uninstall FocusTree above
+        if (pkg == "com.android.settings") return
+
+        // 2. Block Home Screen during active focus session (returns directly to FocusTree!)
+        if (config.isFocusSessionActive && config.blockHomeScreen) {
+            val isLauncher = (config.defaultLauncherPackage.isNotBlank() && pkg == config.defaultLauncherPackage) ||
+                pkg.contains("launcher", ignoreCase = true)
+            if (isLauncher && now - lastHomeBounceMs > 1_800L) {
+                lastHomeBounceMs = now
+                lastActionMs = now
+                val backToFocus = Intent(this, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                }
+                runCatching { startActivity(backToFocus) }
+                showThrottledToast("Home screen blocked — stay in your focus session!")
+                return
+            }
+        }
+
+        // 3. Active Focus Session OR Scheduled Study Window app block
+        if (focusShieldOn && pkg in config.blockedPackages) {
+            val allowYoutubeForStudy = (pkg == YT_PACKAGE && config.youtubeStudyMode)
+            if (!allowYoutubeForStudy) {
+                lastActionMs = now
+                performGlobalAction(GLOBAL_ACTION_HOME)
+                showThrottledToast("FocusTree blocked ${friendlyName(pkg)} during focus time")
+                return
+            }
+        }
+
+        // 4. Daily App Limit enforcement (real usage via screen-state-aware UsageStatsHelper)
         val dailyLimitMins = config.limitEnabledPackages[pkg]
         if (dailyLimitMins != null && dailyLimitMins > 0 && UsageStatsHelper.hasUsageAccess(this)) {
-            val allowYoutubeStudy = (pkg == YT_PACKAGE && config.youtubeStudyMode && config.isFocusSessionActive)
+            val allowYoutubeStudy = (pkg == YT_PACKAGE && config.youtubeStudyMode && focusShieldOn)
             if (!allowYoutubeStudy && isDailyLimitExceeded(pkg, dailyLimitMins, now)) {
                 lastActionMs = now
                 performGlobalAction(GLOBAL_ACTION_HOME)
@@ -111,19 +168,38 @@ class FocusBlockerService : AccessibilityService() {
             }
         }
 
-        val root = rootInActiveWindow ?: return
+        if (root == null) return
 
-        // 3. YouTube Shorts blocking (keeps normal/long study videos open!)
-        if (pkg == YT_PACKAGE && (config.blockYoutubeShorts || (config.youtubeStudyMode && config.isFocusSessionActive))) {
-            if (containsAnyViewId(root, YT_SHORTS_VIEW_IDS)) {
+        // 5. YouTube Study Mode (block Shorts AND distracting Home feed; allow Search & study videos!)
+        if (pkg == YT_PACKAGE) {
+            val studyModeActive = config.youtubeStudyMode && focusShieldOn
+            if (config.blockYoutubeShorts || studyModeActive) {
+                if (containsAnyViewId(root, YT_SHORTS_VIEW_IDS)) {
+                    lastActionMs = now
+                    performGlobalAction(GLOBAL_ACTION_BACK)
+                    showThrottledToast("YouTube Shorts blocked — keep studying!")
+                    return
+                }
+            }
+            if (studyModeActive && isOnYoutubeHomeFeed(root)) {
+                // Click Search button automatically if visible so the student lands right on Search!
+                val clickedSearch = tryClickYoutubeSearch(root)
+                lastActionMs = now
+                if (!clickedSearch) {
+                    performGlobalAction(GLOBAL_ACTION_BACK)
+                }
+                showThrottledToast("Study Mode: Home feed blocked — use Search for videos!")
+                return
+            }
+            if (config.blockKeywords && config.blockedKeywords.isNotEmpty() && containsBlockedKeywordInNode(root, YT_PACKAGE, config.blockedKeywords)) {
                 lastActionMs = now
                 performGlobalAction(GLOBAL_ACTION_BACK)
-                showThrottledToast("YouTube Shorts blocked — keep studying!")
+                showThrottledToast("Keyword Shield blocked distracting search!")
                 return
             }
         }
 
-        // 4. Instagram Reels blocking
+        // 6. Instagram Reels blocking
         if (pkg == IG_PACKAGE && config.blockIgReels) {
             if (containsAnyViewId(root, IG_REELS_VIEW_IDS)) {
                 lastActionMs = now
@@ -133,9 +209,9 @@ class FocusBlockerService : AccessibilityService() {
             }
         }
 
-        // 5. Facebook Reels blocking
+        // 7. Facebook Reels blocking
         if (pkg == FB_PACKAGE && config.blockFbReels) {
-            if (containsAnyViewId(root, FB_REELS_VIEW_IDS) || containsReelsOverlayText(root)) {
+            if (containsAnyViewId(root, FB_REELS_VIEW_IDS) || containsSelectedLabel(root, "Reels")) {
                 lastActionMs = now
                 performGlobalAction(GLOBAL_ACTION_BACK)
                 showThrottledToast("Facebook Reels blocked by FocusTree")
@@ -143,18 +219,84 @@ class FocusBlockerService : AccessibilityService() {
             }
         }
 
-        // 6. Browser distracting social site blocking
-        if (pkg in BROWSER_PACKAGES && config.blockWebsites) {
-            if (containsBlockedUrl(root, pkg)) {
-                lastActionMs = now
-                performGlobalAction(GLOBAL_ACTION_BACK)
-                showThrottledToast("Distracting site blocked by FocusTree")
+        // 8. Browser Block Websites & Keyword Shield
+        if (pkg in BROWSER_PACKAGES && (config.blockWebsites || (config.blockKeywords && config.blockedKeywords.isNotEmpty()))) {
+            val urlText = extractBrowserUrlText(root, pkg)
+            if (urlText.isNotBlank()) {
+                val lowerUrl = urlText.lowercase()
+                if (config.blockWebsites && BLOCKED_SITE_KEYWORDS.any { it in lowerUrl }) {
+                    lastActionMs = now
+                    performGlobalAction(GLOBAL_ACTION_BACK)
+                    showThrottledToast("Distracting site blocked by FocusTree")
+                    return
+                }
+                if (config.blockKeywords && config.blockedKeywords.any { kw -> kw.isNotBlank() && kw.lowercase() in lowerUrl }) {
+                    lastActionMs = now
+                    performGlobalAction(GLOBAL_ACTION_BACK)
+                    showThrottledToast("Keyword Shield blocked this search/page")
+                }
             }
         }
     }
 
-    override fun onInterrupt() {
-        // No continuous feedback active
+    override fun onInterrupt() = Unit
+
+    private fun isTryingToUninstallFocusTree(root: AccessibilityNodeInfo): Boolean {
+        val hasAppName = runCatching {
+            root.findAccessibilityNodeInfosByText("FocusTree")
+        }.getOrNull().orEmpty().isNotEmpty() ||
+            runCatching {
+                root.findAccessibilityNodeInfosByText(packageName)
+            }.getOrNull().orEmpty().isNotEmpty()
+        if (!hasAppName) return false
+
+        val uninstallSignals = listOf("Uninstall", "uninstall", "আনইনস্টল", "Force stop", "Deactivate")
+        return uninstallSignals.any { term ->
+            runCatching { root.findAccessibilityNodeInfosByText(term) }
+                .getOrNull().orEmpty().isNotEmpty()
+        }
+    }
+
+    private fun isOnYoutubeHomeFeed(root: AccessibilityNodeInfo): Boolean {
+        // Never interrupt active video watching or Search input
+        if (containsAnyViewId(root, YT_VIDEO_OR_SEARCH_IDS)) return false
+        return containsSelectedLabel(root, "Home")
+    }
+
+    private fun tryClickYoutubeSearch(root: AccessibilityNodeInfo): Boolean {
+        val searchMatches = runCatching {
+            root.findAccessibilityNodeInfosByViewId("com.google.android.youtube:id/menu_item_1")
+        }.getOrNull().orEmpty() +
+            runCatching {
+                root.findAccessibilityNodeInfosByText("Search")
+            }.getOrNull().orEmpty()
+        val clickable = searchMatches.firstOrNull { node ->
+            val desc = node.contentDescription?.toString().orEmpty()
+            node.isClickable && desc.contains("Search", ignoreCase = true)
+        }
+        return clickable?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+    }
+
+    private fun containsBlockedKeywordInNode(
+        root: AccessibilityNodeInfo,
+        pkg: String,
+        keywords: Set<String>
+    ): Boolean {
+        val ids = listOf(
+            "$pkg:id/search_edit_text",
+            "$pkg:id/search_query",
+            "$pkg:id/search_box"
+        )
+        for (id in ids) {
+            val nodes = runCatching { root.findAccessibilityNodeInfosByViewId(id) }.getOrNull().orEmpty()
+            for (node in nodes) {
+                val query = node.text?.toString()?.lowercase().orEmpty()
+                if (query.isNotBlank() && keywords.any { kw -> kw.isNotBlank() && kw.lowercase() in query }) {
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     private fun isDailyLimitExceeded(pkg: String, limitMins: Int, nowMs: Long): Boolean {
@@ -172,41 +314,35 @@ class FocusBlockerService : AccessibilityService() {
     private fun containsAnyViewId(root: AccessibilityNodeInfo, viewIds: List<String>): Boolean {
         for (id in viewIds) {
             val found = runCatching { root.findAccessibilityNodeInfosByViewId(id) }.getOrNull()
-            if (!found.isNullOrEmpty()) {
-                return true
-            }
+            if (!found.isNullOrEmpty()) return true
         }
         return false
     }
 
-    private fun containsReelsOverlayText(root: AccessibilityNodeInfo): Boolean {
-        val matches = runCatching { root.findAccessibilityNodeInfosByText("Reels") }.getOrNull().orEmpty()
+    private fun containsSelectedLabel(root: AccessibilityNodeInfo, label: String): Boolean {
+        val matches = runCatching { root.findAccessibilityNodeInfosByText(label) }.getOrNull().orEmpty()
         return matches.any { node ->
             val desc = node.contentDescription?.toString().orEmpty()
             val text = node.text?.toString().orEmpty()
-            val cls = node.className?.toString().orEmpty()
-            (text.equals("Reels", ignoreCase = true) || desc.contains("Reels", ignoreCase = true)) &&
-                (cls.contains("TextView") || cls.contains("ViewGroup")) &&
-                node.isSelected
+            val matched = text.equals(label, ignoreCase = true) || desc.equals(label, ignoreCase = true)
+            matched && (node.isSelected || node.parent?.isSelected == true)
         }
     }
 
-    private fun containsBlockedUrl(root: AccessibilityNodeInfo, browserPkg: String): Boolean {
+    private fun extractBrowserUrlText(root: AccessibilityNodeInfo, browserPkg: String): String {
         val urlBarIds = listOf(
             "$browserPkg:id/url_bar",
             "$browserPkg:id/mozac_browser_toolbar_url_view",
-            "$browserPkg:id/location_bar_edit_text"
+            "$browserPkg:id/location_bar_edit_text",
+            "$browserPkg:id/address_bar_text",
+            "$browserPkg:id/search_box_text"
         )
         for (id in urlBarIds) {
             val nodes = runCatching { root.findAccessibilityNodeInfosByViewId(id) }.getOrNull().orEmpty()
-            for (node in nodes) {
-                val url = node.text?.toString()?.lowercase().orEmpty()
-                if (url.isNotBlank() && BLOCKED_SITE_KEYWORDS.any { it in url }) {
-                    return true
-                }
-            }
+            val text = nodes.firstOrNull { !it.text.isNullOrBlank() }?.text?.toString()
+            if (!text.isNullOrBlank()) return text
         }
-        return false
+        return ""
     }
 
     private fun friendlyName(pkg: String): String = when (pkg) {

@@ -23,11 +23,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FilterAlt
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -80,16 +83,22 @@ import com.example.ui.theme.TextSecondary
 fun BlocksScreen(
     preferences: FocusPreferences,
     blockedApps: List<BlockedAppEntity>,
+    isFocusSessionActive: Boolean = false,
     onToggleAppLimit: (BlockedAppEntity) -> Unit,
+    onUpdateAppLimitMinutes: (BlockedAppEntity, Int) -> Unit = { _, _ -> },
     onAddCustomApp: (name: String, limitMinutes: Int, category: String) -> Unit,
     onToggleSetting: (String, Boolean) -> Unit,
+    onUpdateBlockedKeywords: (String) -> Unit = {},
     onOpenHelp: () -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var showAddAppDialog by remember { mutableStateOf(false) }
+    var showKeywordsDialog by remember { mutableStateOf(false) }
+    var editingLimitApp by remember { mutableStateOf<BlockedAppEntity?>(null) }
     var showAccessibilityDisclosure by remember { mutableStateOf(false) }
     var permStatus by remember { mutableStateOf(PermissionHelper.getStatus(context)) }
+    val isLockedByFocusLock = preferences.focusLock && isFocusSessionActive
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -206,6 +215,45 @@ fun BlocksScreen(
                             granted = permStatus.dndAccessGranted,
                             onEnableClick = { PermissionHelper.openDndSettings(context) }
                         )
+                        PermissionActionRow(
+                            title = "Floating Mini Timer Bubble",
+                            subtitle = "Display over other apps while studying",
+                            granted = permStatus.overlayGranted,
+                            onEnableClick = { PermissionHelper.openOverlaySettings(context) }
+                        )
+                        PermissionActionRow(
+                            title = "Uninstall Protection (Device Admin)",
+                            subtitle = "Optional OS lock to stop mid-study uninstalls",
+                            granted = permStatus.deviceAdminGranted,
+                            onEnableClick = { PermissionHelper.openDeviceAdminSettings(context) }
+                        )
+                    }
+                }
+
+                if (isLockedByFocusLock) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xFF2B2212),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Lock,
+                                contentDescription = null,
+                                tint = Color(0xFFFFB74D),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Focus Lock active — limits & toggles unlock after your session ends.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextPrimary
+                            )
+                        }
                     }
                 }
 
@@ -246,11 +294,13 @@ fun BlocksScreen(
                 }
             }
 
-            // App Limit dashed cards matching PDF Page 8
+            // App Limit dashed cards matching PDF Page 8 — tap card to adjust limit minutes
             items(blockedApps.filter { it.isLimitEnabled || it.id == "fb" || it.id == "yt" }, key = { it.id }) { app ->
                 DashedAppLimitCard(
                     app = app,
-                    onToggle = { onToggleAppLimit(app) }
+                    enabledControls = !isLockedByFocusLock,
+                    onEditLimit = { if (!isLockedByFocusLock) editingLimitApp = app },
+                    onToggle = { if (!isLockedByFocusLock) onToggleAppLimit(app) }
                 )
             }
 
@@ -287,7 +337,10 @@ fun BlocksScreen(
                     title = "YouTube Shorts",
                     subtitle = "Hide distracting vertical feed",
                     isEnabled = preferences.blockYoutubeShorts,
-                    onToggle = { onToggleSetting("blockYoutubeShorts", !preferences.blockYoutubeShorts) }
+                    enabledControls = !isLockedByFocusLock,
+                    onToggle = {
+                        if (!isLockedByFocusLock) onToggleSetting("blockYoutubeShorts", !preferences.blockYoutubeShorts)
+                    }
                 )
             }
             item {
@@ -296,7 +349,10 @@ fun BlocksScreen(
                     title = "IG Reels",
                     subtitle = "Block endless Instagram scrolling",
                     isEnabled = preferences.blockIgReels,
-                    onToggle = { onToggleSetting("blockIgReels", !preferences.blockIgReels) }
+                    enabledControls = !isLockedByFocusLock,
+                    onToggle = {
+                        if (!isLockedByFocusLock) onToggleSetting("blockIgReels", !preferences.blockIgReels)
+                    }
                 )
             }
             item {
@@ -305,7 +361,10 @@ fun BlocksScreen(
                     title = "Facebook Reels",
                     subtitle = "Keep Facebook strictly light",
                     isEnabled = preferences.blockFbReels,
-                    onToggle = { onToggleSetting("blockFbReels", !preferences.blockFbReels) }
+                    enabledControls = !isLockedByFocusLock,
+                    onToggle = {
+                        if (!isLockedByFocusLock) onToggleSetting("blockFbReels", !preferences.blockFbReels)
+                    }
                 )
             }
 
@@ -326,8 +385,88 @@ fun BlocksScreen(
                     title = "Block Websites",
                     subtitle = "Filter social media & distracting sites",
                     isEnabled = preferences.blockWebsites,
-                    onToggle = { onToggleSetting("blockWebsites", !preferences.blockWebsites) }
+                    enabledControls = !isLockedByFocusLock,
+                    onToggle = {
+                        if (!isLockedByFocusLock) onToggleSetting("blockWebsites", !preferences.blockWebsites)
+                    }
                 )
+            }
+            item {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = ObsidianSurface,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(ObsidianSurfaceHigh),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Filled.FilterAlt, contentDescription = null, tint = LimeBright)
+                            }
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Keyword Shield", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                                Text(
+                                    text = preferences.blockedKeywords.ifBlank { "Tap Edit to add keywords" },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary,
+                                    maxLines = 1
+                                )
+                            }
+                            AddTogglePill(
+                                enabled = preferences.blockKeywords,
+                                enabledControls = !isLockedByFocusLock,
+                                onClick = {
+                                    if (!isLockedByFocusLock) onToggleSetting("blockKeywords", !preferences.blockKeywords)
+                                }
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = ObsidianSurfaceHigh,
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .clickable(enabled = !isLockedByFocusLock) { showKeywordsDialog = true }
+                                    .testTag("edit_keywords_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Edit,
+                                        contentDescription = "Edit keywords",
+                                        tint = if (isLockedByFocusLock) TextSecondary else LimeBright,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Edit Keywords",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = if (isLockedByFocusLock) TextSecondary else LimeBright
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
             item {
                 Surface(
@@ -348,16 +487,52 @@ fun BlocksScreen(
                                 .background(ObsidianSurfaceHigh),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Filled.FilterAlt, contentDescription = null, tint = LimeBright)
+                            Icon(Icons.Filled.PictureInPictureAlt, contentDescription = null, tint = LimeBright)
                         }
                         Spacer(modifier = Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Keyword Shield", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                            Text("Block custom distracting topics", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                            Text("Floating Timer Bubble", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                            Text("Draggable mini timer over other apps", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                         }
                         AddTogglePill(
-                            enabled = preferences.blockKeywords,
-                            onClick = { onToggleSetting("blockKeywords", !preferences.blockKeywords) }
+                            enabled = preferences.floatingBubbleEnabled,
+                            onClick = { onToggleSetting("floatingBubbleEnabled", !preferences.floatingBubbleEnabled) }
+                        )
+                    }
+                }
+            }
+            item {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = ObsidianSurface,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(ObsidianSurfaceHigh),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Filled.AdminPanelSettings, contentDescription = null, tint = LimeBright)
+                        }
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Uninstall Protection", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                            Text("Blocks App Info / Uninstall during focus", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                        }
+                        AddTogglePill(
+                            enabled = preferences.uninstallProtection,
+                            enabledControls = !isLockedByFocusLock,
+                            onClick = {
+                                if (!isLockedByFocusLock) onToggleSetting("uninstallProtection", !preferences.uninstallProtection)
+                            }
                         )
                     }
                 }
@@ -390,7 +565,10 @@ fun BlocksScreen(
                         }
                         AddTogglePill(
                             enabled = preferences.focusLock,
-                            onClick = { onToggleSetting("focusLock", !preferences.focusLock) }
+                            enabledControls = !isLockedByFocusLock,
+                            onClick = {
+                                if (!isLockedByFocusLock) onToggleSetting("focusLock", !preferences.focusLock)
+                            }
                         )
                     }
                 }
@@ -451,6 +629,120 @@ fun BlocksScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showAddAppDialog = false }) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            }
+        )
+    }
+
+    if (showKeywordsDialog) {
+        var keywordsInput by remember { mutableStateOf(preferences.blockedKeywords) }
+        AlertDialog(
+            onDismissRequest = { showKeywordsDialog = false },
+            containerColor = ObsidianSurface,
+            title = { Text("Keyword Shield", color = TextPrimary) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Separate words with commas. FocusTree blocks searches containing these words in browsers & YouTube.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                    OutlinedTextField(
+                        value = keywordsInput,
+                        onValueChange = { keywordsInput = it },
+                        label = { Text("Blocked keywords") },
+                        placeholder = { Text("shorts,reels,memes,gaming") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onUpdateBlockedKeywords(keywordsInput)
+                        showKeywordsDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = LimeBright, contentColor = OnWhiteButton)
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showKeywordsDialog = false }) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            }
+        )
+    }
+
+    editingLimitApp?.let { targetApp ->
+        var limitValue by remember(targetApp.id) { mutableIntStateOf(targetApp.dailyLimitMinutes.coerceIn(5, 180)) }
+        AlertDialog(
+            onDismissRequest = { editingLimitApp = null },
+            containerColor = ObsidianSurface,
+            title = { Text("${targetApp.name} Limit", color = TextPrimary) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = "Daily limit: ${formatMinutesCompact(limitValue)}",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = LimeBright
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = { limitValue = (limitValue - 5).coerceAtLeast(5) },
+                            colors = ButtonDefaults.buttonColors(containerColor = ObsidianSurfaceHigh, contentColor = TextPrimary),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("-5m")
+                        }
+                        Button(
+                            onClick = { limitValue = (limitValue + 5).coerceAtMost(180) },
+                            colors = ButtonDefaults.buttonColors(containerColor = ObsidianSurfaceHigh, contentColor = TextPrimary),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("+5m")
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(15, 30, 45, 60).forEach { m ->
+                            val sel = limitValue == m
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (sel) LimeBright else ObsidianSurfaceHigh,
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .clickable { limitValue = m }
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
+                                    Text(
+                                        "${m}m",
+                                        color = if (sel) OnWhiteButton else TextPrimary,
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onUpdateAppLimitMinutes(targetApp, limitValue)
+                        editingLimitApp = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = LimeBright, contentColor = OnWhiteButton)
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingLimitApp = null }) {
                     Text("Cancel", color = TextSecondary)
                 }
             }
@@ -544,6 +836,8 @@ private fun PermissionActionRow(
 @Composable
 private fun DashedAppLimitCard(
     app: BlockedAppEntity,
+    enabledControls: Boolean = true,
+    onEditLimit: () -> Unit,
     onToggle: () -> Unit
 ) {
     Box(
@@ -551,6 +845,7 @@ private fun DashedAppLimitCard(
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
             .background(ObsidianBg)
+            .clickable(enabled = enabledControls, onClick = onEditLimit)
     ) {
         Canvas(modifier = Modifier.matchParentSize()) {
             drawRoundRect(
@@ -577,12 +872,12 @@ private fun DashedAppLimitCard(
                     color = TextPrimary
                 )
                 Text(
-                    text = "${formatMinutesCompact(app.dailyLimitMinutes)} Limit",
+                    text = "${formatMinutesCompact(app.dailyLimitMinutes)} Limit • Tap to edit",
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary
                 )
             }
-            AddTogglePill(enabled = app.isLimitEnabled, onClick = onToggle)
+            AddTogglePill(enabled = app.isLimitEnabled, enabledControls = enabledControls, onClick = onToggle)
         }
     }
 }
@@ -593,6 +888,7 @@ private fun BlockToggleCard(
     title: String,
     subtitle: String,
     isEnabled: Boolean,
+    enabledControls: Boolean = true,
     onToggle: () -> Unit
 ) {
     Surface(
@@ -620,7 +916,7 @@ private fun BlockToggleCard(
                     color = TextSecondary
                 )
             }
-            AddTogglePill(enabled = isEnabled, onClick = onToggle)
+            AddTogglePill(enabled = isEnabled, enabledControls = enabledControls, onClick = onToggle)
         }
     }
 }
@@ -628,14 +924,19 @@ private fun BlockToggleCard(
 @Composable
 private fun AddTogglePill(
     enabled: Boolean,
+    enabledControls: Boolean = true,
     onClick: () -> Unit
 ) {
     Surface(
         shape = RoundedCornerShape(22.dp),
-        color = if (enabled) ForestChipBg else ObsidianSurfaceHigh,
+        color = when {
+            !enabledControls -> ObsidianSurfaceHigh.copy(alpha = 0.45f)
+            enabled -> ForestChipBg
+            else -> ObsidianSurfaceHigh
+        },
         modifier = Modifier
             .height(48.dp)
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabledControls, onClick = onClick)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 16.dp),
@@ -644,14 +945,22 @@ private fun AddTogglePill(
             Icon(
                 imageVector = if (enabled) Icons.Filled.Check else Icons.Filled.Add,
                 contentDescription = if (enabled) "Active" else "Add",
-                tint = if (enabled) LimeBright else TextPrimary,
+                tint = when {
+                    !enabledControls -> TextSecondary
+                    enabled -> LimeBright
+                    else -> TextPrimary
+                },
                 modifier = Modifier.size(16.dp)
             )
             Spacer(modifier = Modifier.width(5.dp))
             Text(
                 text = if (enabled) "Active" else "Add",
                 style = MaterialTheme.typography.labelLarge,
-                color = if (enabled) LimeBright else TextPrimary
+                color = when {
+                    !enabledControls -> TextSecondary
+                    enabled -> LimeBright
+                    else -> TextPrimary
+                }
             )
         }
     }

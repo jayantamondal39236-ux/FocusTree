@@ -12,5 +12,6 @@
     <string name="nav_groups">Groups</string>
     <string name="nav_blocks">Blocks</string>
     <string name="accessibility_service_label">FocusTree Blocker</string>
-    <string name="accessibility_service_description">Detects blocked distracting apps, YouTube Shorts, Instagram Reels, Facebook Reels, and distracting social sites so FocusTree can guide you back to studying. Never reads passwords, messages, or personal content.</string>
+    <string name="accessibility_service_description">Detects blocked distracting apps, YouTube Shorts, YouTube Home feed (in Study Mode), Instagram Reels, Facebook Reels, distracting social sites, and uninstall attempts so FocusTree can protect your study session. Never reads passwords or private messages.</string>
+    <string name="device_admin_label">FocusTree Uninstall Protection</string>
 </resources>

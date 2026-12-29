@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.NightsStay
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.AlertDialog
@@ -76,6 +77,7 @@ import com.example.ui.theme.ColorTokens
 import com.example.ui.theme.DistractingOrange
 import com.example.ui.theme.FlameAmber
 import com.example.ui.theme.FlameGold
+import com.example.ui.theme.ForestChipBg
 import com.example.ui.theme.LimeAccent
 import com.example.ui.theme.LimeBright
 import com.example.ui.theme.ObsidianBg
@@ -110,7 +112,10 @@ fun HomeFocusScreen(
     val todayFocusMinutes = (todayFocusSeconds / 60).coerceAtLeast(0)
     val goalMinutes = preferences.dailyGoalMinutes.coerceAtLeast(30)
     val progress = (todayFocusMinutes.toFloat() / goalMinutes.toFloat()).coerceIn(0f, 1f)
-    val userInitial = preferences.userName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "J"
+    val userInitial = preferences.userName.trim()
+        .firstOrNull { it.isLetterOrDigit() }
+        ?.uppercaseChar()
+        ?.toString()
 
     var showProfileDialog by remember { mutableStateOf(false) }
 
@@ -169,12 +174,21 @@ fun HomeFocusScreen(
                                 .background(PinkAvatar),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = userInitial,
-                                color = Color(0xFF42152A),
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 17.sp
-                            )
+                            if (userInitial != null) {
+                                Text(
+                                    text = userInitial,
+                                    color = Color(0xFF3A0F24),
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 17.sp
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Filled.Person,
+                                    contentDescription = "Profile",
+                                    tint = Color(0xFF3A0F24),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
 
@@ -206,16 +220,13 @@ fun HomeFocusScreen(
                     }
                 }
 
-                // Replaces paid PRO crown icon with free Sprout AI Coach quick button
+                // Clean botanical lime Sprout AI Coach quick button (replaces golden PRO-like icon)
                 Box(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
-                        .background(
-                            Brush.radialGradient(
-                                colors = listOf(Color(0xFF4C3A0B), Color(0xFF231E0B))
-                            )
-                        )
+                        .background(ForestChipBg)
+                        .border(1.dp, LimeBright.copy(alpha = 0.45f), CircleShape)
                         .clickable { onOpenAiCoach(null) }
                         .testTag("top_ai_coach_button"),
                     contentAlignment = Alignment.Center
@@ -223,7 +234,7 @@ fun HomeFocusScreen(
                     Icon(
                         imageVector = Icons.Filled.AutoAwesome,
                         contentDescription = "Open Sprout AI Coach",
-                        tint = FlameGold,
+                        tint = LimeBright,
                         modifier = Modifier.size(22.dp)
                     )
                 }

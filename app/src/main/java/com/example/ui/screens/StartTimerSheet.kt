@@ -81,6 +81,7 @@ fun StartTimerSheet(
     onSelectMinutes: (Int) -> Unit,
     onSelectBreaks: (Int) -> Unit,
     onToggleUltraFocus: () -> Unit,
+    onToggleStrictForSession: () -> Unit = {},
     onOpenBlockedApps: () -> Unit,
     onContinueToStart: () -> Unit
 ) {
@@ -519,7 +520,63 @@ fun StartTimerSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Strict Mode toggle — REMOVED/DISABLED for Stopwatch so users can never get trapped in an infinite timer!
+            if (timerState.mode != TimerMode.STOPWATCH) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (timerState.strictRequestedForSession) Color(0xFF282012) else ObsidianSurfaceElevated,
+                    border = if (timerState.strictRequestedForSession) {
+                        BorderStroke(1.dp, FlameGold.copy(alpha = 0.55f))
+                    } else null,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onToggleStrictForSession() }
+                        .testTag("start_sheet_strict_toggle")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Strict Mode",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (timerState.strictRequestedForSession) FlameGold else TextPrimary
+                            )
+                            Text(
+                                text = "Locks session until 00:00 (Pause allowed, no early quit)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        androidx.compose.material3.Switch(
+                            checked = timerState.strictRequestedForSession,
+                            onCheckedChange = { onToggleStrictForSession() },
+                            colors = androidx.compose.material3.SwitchDefaults.colors(
+                                checkedThumbColor = OnWhiteButton,
+                                checkedTrackColor = FlameGold,
+                                uncheckedThumbColor = TextSecondary,
+                                uncheckedTrackColor = ObsidianSurface
+                            )
+                        )
+                    }
+                }
+            } else {
+                Text(
+                    text = "Strict Mode is disabled in Stopwatch mode so an open-ended timer can never trap you.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
 
             Button(
                 onClick = onContinueToStart,

@@ -1,13 +1,14 @@
 package com.example.ui
 
 import android.app.Application
-import android.os.SystemClock
+import android.content.Intent
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.blocker.BlockerConfig
 import com.example.blocker.BlockerStateStore
 import com.example.blocker.PermissionHelper
+import com.example.blocker.ScheduleWindow
 import com.example.data.AiCoachRepository
 import com.example.data.AmbientSoundEngine
 import com.example.data.AppDatabase
@@ -20,10 +21,13 @@ import com.example.data.FocusRepository
 import com.example.data.FocusSessionEntity
 import com.example.data.PreferencesRepository
 import com.example.data.ScheduleEntity
+import com.example.data.SproutOfflineGuide
 import com.example.data.StreakDayEntity
 import com.example.data.UsageStatsHelper
 import com.example.data.UsageSummaryData
 import com.example.firebase.isFirebaseInitialized
+import com.example.timer.FocusTimerService
+import com.example.timer.FocusTimerStateHolder
 import com.google.firebase.auth.FirebaseUser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -55,6 +59,8 @@ data class TimerUiState(
     val plannedFocusMinutes: Int = 25,
     val plannedBreaks: Int = 1,
     val ultraFocusEnabled: Boolean = false,
+    val strictRequestedForSession: Boolean = false,
+    val isStrictSessionActive: Boolean = false,
     val tag: String = "Untagged",
     val isRunning: Boolean = false,
     val isBreakMode: Boolean = false,
@@ -166,8 +172,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         initialValue = emptyList()
     )
 
-    private val _timerState = MutableStateFlow(TimerUiState())
-    val timerState: StateFlow<TimerUiState> = _timerState.asStateFlow()
+    val timerState: StateFlow<TimerUiState> = FocusTimerStateHolder.timerState
 
     private val _aiState = MutableStateFlow<AiCoachUiState>(AiCoachUiState.Idle)
     val aiState: StateFlow<AiCoachUiState> = _aiState.asStateFlow()
@@ -194,11 +199,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _aiSheetContextPrompt = MutableStateFlow<String?>(null)
     val aiSheetContextPrompt: StateFlow<String?> = _aiSheetContextPrompt.asStateFlow()
 
-    private var timerJob: Job? = null
-    // Wall-clock anchors so locking the screen or minimizing the app never freezes focus progress
-    private var accumulatedFocusedMs: Long = 0L
-    private var activeSegmentStartMs: Long = 0L
-    private var breakEndElapsedMs: Long = 0L
+    private val selectedUsageDayOffset = MutableStateFlow(0)
+    private var lastCelebratedCompletion = false
 
     init {
         viewModelScope.launch {
@@ -210,12 +212,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             todayFocusSeconds.collect { seconds ->
-                refreshUsageStats(seconds / 60)
+                refreshUsageStats(seconds / 60, selectedUsageDayOffset.value)
             }
         }
-        // Keep FocusBlockerService rules continuously synced with UI state & preferences
+        // Drive ambient audio and post-session refreshes from the process-wide timer service state
         viewModelScope.launch {
-            combine(preferences, blockedApps, _timerState) { prefs, apps, timer ->
+            combine(timerState, preferences) { timer, prefs -> timer to prefs.activeMusic }
+                .collect { (timer, music) ->
+                    if (timer.isActiveScreenOpen && timer.isRunning && !timer.isBreakMode && music != "Off") {
+                        ambientEngine.setMode(music)
+                    } else {
+                        ambientEngine.stop()
+                    }
+                    if (timer.showSessionCompletedCelebration && !lastCelebratedCompletion) {
+                        lastCelebratedCompletion = true
+                        todayDateKey.value = repository.todayKey()
+                        recheckStrictStreak()
+                        refreshUsageStats(todayFocusSeconds.value / 60, selectedUsageDayOffset.value)
+                    } else if (!timer.showSessionCompletedCelebration) {
+                        lastCelebratedCompletion = false
+                    }
+                }
+        }
+        // Keep FocusBlockerService rules continuously synced with UI state, schedules & preferences
+        viewModelScope.launch {
+            val launcherPkg = PermissionHelper.getDefaultLauncherPackage(getApplication())
+            combine(preferences, blockedApps, schedules, timerState) { prefs, apps, scheds, timer ->
                 val activeFocus = timer.isActiveScreenOpen && timer.isRunning && !timer.isBreakMode
                 val blockedPkgs = apps
                     .filter { it.isBlockedInFocus && !it.packageName.startsWith("custom.") }
@@ -224,8 +246,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val limitMap = apps
                     .filter { it.isLimitEnabled && !it.packageName.startsWith("custom.") && it.dailyLimitMinutes > 0 }
                     .associate { it.packageName to it.dailyLimitMinutes }
+                val keywords = prefs.blockedKeywords
+                    .split(",")
+                    .map { it.trim().lowercase() }
+                    .filter { it.isNotEmpty() }
+                    .toSet()
+                val windows = scheds
+                    .filter { it.isEnabled }
+                    .map { s ->
+                        ScheduleWindow(
+                            startMinutesOfDay = s.startHour * 60 + s.startMinute,
+                            endMinutesOfDay = s.endHour * 60 + s.endMinute,
+                            daysMask = s.daysMask
+                        )
+                    }
                 BlockerConfig(
                     isFocusSessionActive = activeFocus,
+                    isStrictSession = timer.isStrictSessionActive && timer.mode != TimerMode.STOPWATCH,
                     blockedPackages = blockedPkgs,
                     limitEnabledPackages = limitMap,
                     blockYoutubeShorts = prefs.blockYoutubeShorts,
@@ -233,8 +270,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     blockIgReels = prefs.blockIgReels,
                     blockFbReels = prefs.blockFbReels,
                     blockWebsites = prefs.blockWebsites,
+                    blockKeywords = prefs.blockKeywords,
+                    blockedKeywords = keywords,
                     blockHomeScreen = prefs.blockHomeScreen,
-                    strictMode = prefs.strictMode
+                    uninstallProtection = prefs.uninstallProtection,
+                    focusLock = prefs.focusLock,
+                    strictMode = prefs.strictMode,
+                    defaultLauncherPackage = launcherPkg,
+                    scheduleWindows = windows
                 )
             }.collect { config ->
                 BlockerStateStore.saveConfig(getApplication(), config)
@@ -247,9 +290,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (todayDateKey.value != currentKey) {
             todayDateKey.value = currentKey
         }
-        recheckActiveTimer()
         recheckStrictStreak()
-        refreshUsageStats()
+        refreshUsageStats(todayFocusSeconds.value / 60, selectedUsageDayOffset.value)
+        FocusTimerService.sendAction(getApplication(), FocusTimerService.ACTION_SYNC_OVERLAY)
     }
 
     fun recheckStrictStreak() {
@@ -340,7 +383,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             profileSyncJob?.cancel()
             profileSyncJob = null
             syncedUserId = null
-            timerJob?.cancel()
+            runCatching {
+                getApplication<Application>().stopService(Intent(getApplication(), FocusTimerService::class.java))
+            }
+            FocusTimerStateHolder.setState(TimerUiState())
             ambientEngine.stop()
             _cloudSyncState.value = CloudSyncState.Idle
             repository.clearUserFocusData()
@@ -348,10 +394,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun refreshUsageStats(todayFocusMins: Int = todayFocusSeconds.value / 60) {
+    fun refreshUsageStats(
+        todayFocusMins: Int = todayFocusSeconds.value / 60,
+        dayOffset: Int = selectedUsageDayOffset.value
+    ) {
+        val safeOffset = dayOffset.coerceIn(-14, 0)
+        selectedUsageDayOffset.value = safeOffset
         viewModelScope.launch {
             val summary = withContext(Dispatchers.IO) {
-                UsageStatsHelper.loadUsageSummary(getApplication(), todayFocusMins)
+                UsageStatsHelper.loadUsageSummary(getApplication(), todayFocusMins, safeOffset)
             }
             _usageSummary.value = summary
         }
@@ -387,7 +438,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun dismissStreakCelebration() {
         _showStreakAfterOnboarding.value = false
-        _timerState.update { it.copy(showSessionCompletedCelebration = false) }
+        FocusTimerStateHolder.update { it.copy(showSessionCompletedCelebration = false) }
     }
 
     fun updateUserName(name: String) {
@@ -419,7 +470,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setMusic(music: String) {
         viewModelScope.launch {
             prefsRepo.setMusic(music)
-            if (_timerState.value.isActiveScreenOpen && _timerState.value.isRunning) {
+            val s = timerState.value
+            if (s.isActiveScreenOpen && s.isRunning && !s.isBreakMode && music != "Off") {
                 ambientEngine.setMode(music)
             } else if (music == "Off") {
                 ambientEngine.stop()
@@ -428,7 +480,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleSetting(keyName: String, value: Boolean) {
-        viewModelScope.launch { prefsRepo.toggleSetting(keyName, value) }
+        viewModelScope.launch {
+            prefsRepo.toggleSetting(keyName, value)
+            if (keyName == "floatingBubbleEnabled") {
+                FocusTimerService.sendAction(getApplication(), FocusTimerService.ACTION_SYNC_OVERLAY)
+            }
+        }
+    }
+
+    fun setBlockedKeywords(csv: String) {
+        viewModelScope.launch {
+            prefsRepo.setBlockedKeywords(csv)
+        }
     }
 
     fun toggleAppLimit(app: BlockedAppEntity) {
@@ -480,301 +543,69 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { repository.createGroup(name, category) }
     }
 
-    // Timer Configuration & Execution
+    // Timer Configuration & Execution (delegated to FocusTimerService so timers run in background!)
     fun setTimerMode(mode: TimerMode) {
-        _timerState.update { state ->
-            val mins = if (mode == TimerMode.POMODORO && state.plannedFocusMinutes == 90) 25 else state.plannedFocusMinutes
-            state.copy(mode = mode, plannedFocusMinutes = mins)
-        }
+        FocusTimerStateHolder.setMode(mode)
     }
 
     fun setPlannedFocusMinutes(minutes: Int) {
         val snapped = ((minutes + 2) / 5 * 5).coerceIn(5, 180)
-        _timerState.update { it.copy(plannedFocusMinutes = snapped) }
+        FocusTimerStateHolder.update { it.copy(plannedFocusMinutes = snapped) }
     }
 
     fun setPlannedBreaks(breaks: Int) {
-        _timerState.update { it.copy(plannedBreaks = breaks.coerceIn(0, 4)) }
+        FocusTimerStateHolder.update { it.copy(plannedBreaks = breaks.coerceIn(0, 4)) }
     }
 
     fun toggleUltraFocus() {
-        _timerState.update { it.copy(ultraFocusEnabled = !it.ultraFocusEnabled) }
+        FocusTimerStateHolder.update { it.copy(ultraFocusEnabled = !it.ultraFocusEnabled) }
+    }
+
+    fun toggleStrictForSession() {
+        FocusTimerStateHolder.update { state ->
+            if (state.mode == TimerMode.STOPWATCH) {
+                state.copy(strictRequestedForSession = false)
+            } else {
+                state.copy(strictRequestedForSession = !state.strictRequestedForSession)
+            }
+        }
     }
 
     fun setTimerTag(tag: String) {
-        _timerState.update { it.copy(tag = tag) }
+        FocusTimerStateHolder.update { it.copy(tag = tag) }
     }
 
     fun startFocusSession() {
-        val cfg = _timerState.value
-        val totalSec = cfg.plannedFocusMinutes * 60
-        accumulatedFocusedMs = 0L
-        activeSegmentStartMs = SystemClock.elapsedRealtime()
-        breakEndElapsedMs = 0L
+        val cfg = timerState.value
+        val strictEnabled = (cfg.strictRequestedForSession || preferences.value.strictMode) &&
+            cfg.mode != TimerMode.STOPWATCH
         todayDateKey.value = repository.todayKey()
-
-        _timerState.update {
-            it.copy(
-                isActiveScreenOpen = true,
-                isRunning = true,
-                isBreakMode = false,
-                totalSessionSeconds = totalSec,
-                remainingSeconds = totalSec,
-                elapsedSeconds = 0,
-                breakRemainingSeconds = 5 * 60
-            )
-        }
-        if (preferences.value.blockNotifications) {
-            PermissionHelper.setFocusDnd(getApplication(), true)
-        }
-        val music = preferences.value.activeMusic
-        if (music != "Off") {
-            ambientEngine.setMode(music)
-        }
-        startTicker()
+        FocusTimerService.startSession(
+            context = getApplication(),
+            mode = cfg.mode,
+            minutes = cfg.plannedFocusMinutes,
+            breaks = cfg.plannedBreaks,
+            ultraFocus = cfg.ultraFocusEnabled,
+            strictSession = strictEnabled,
+            tag = cfg.tag
+        )
     }
 
     fun togglePauseResume() {
-        val s = _timerState.value
-        val now = SystemClock.elapsedRealtime()
-        if (s.isRunning) {
-            if (!s.isBreakMode && activeSegmentStartMs > 0L) {
-                accumulatedFocusedMs += (now - activeSegmentStartMs).coerceAtLeast(0L)
-                activeSegmentStartMs = 0L
-            }
-            _timerState.update {
-                it.copy(
-                    isRunning = false,
-                    elapsedSeconds = (accumulatedFocusedMs / 1000L).toInt()
-                )
-            }
-            timerJob?.cancel()
-            ambientEngine.stop()
-            PermissionHelper.setFocusDnd(getApplication(), false)
-        } else {
-            if (!s.isBreakMode) {
-                activeSegmentStartMs = now
-            } else {
-                breakEndElapsedMs = now + s.breakRemainingSeconds * 1000L
-            }
-            _timerState.update { it.copy(isRunning = true) }
-            if (preferences.value.blockNotifications && !s.isBreakMode) {
-                PermissionHelper.setFocusDnd(getApplication(), true)
-            }
-            val music = preferences.value.activeMusic
-            if (music != "Off") ambientEngine.setMode(music)
-            startTicker()
-        }
+        FocusTimerService.sendAction(getApplication(), FocusTimerService.ACTION_PAUSE_RESUME)
     }
 
     fun toggleBreakMode() {
-        val current = _timerState.value
-        val now = SystemClock.elapsedRealtime()
-        if (!current.isBreakMode) {
-            if (current.isRunning && activeSegmentStartMs > 0L) {
-                accumulatedFocusedMs += (now - activeSegmentStartMs).coerceAtLeast(0L)
-                activeSegmentStartMs = 0L
-            }
-            breakEndElapsedMs = now + 5 * 60 * 1000L
-            PermissionHelper.setFocusDnd(getApplication(), false)
-            _timerState.update {
-                it.copy(
-                    isBreakMode = true,
-                    breakRemainingSeconds = 5 * 60,
-                    isRunning = true,
-                    elapsedSeconds = (accumulatedFocusedMs / 1000L).toInt()
-                )
-            }
-        } else {
-            activeSegmentStartMs = now
-            breakEndElapsedMs = 0L
-            if (preferences.value.blockNotifications) {
-                PermissionHelper.setFocusDnd(getApplication(), true)
-            }
-            _timerState.update { it.copy(isBreakMode = false, isRunning = true) }
-        }
-        startTicker()
-    }
-
-    private fun currentFocusedSeconds(): Int {
-        val s = _timerState.value
-        val live = if (s.isRunning && !s.isBreakMode && activeSegmentStartMs > 0L) {
-            (SystemClock.elapsedRealtime() - activeSegmentStartMs).coerceAtLeast(0L)
-        } else {
-            0L
-        }
-        return ((accumulatedFocusedMs + live) / 1000L).toInt()
-    }
-
-    private fun recheckActiveTimer() {
-        val s = _timerState.value
-        if (!s.isActiveScreenOpen || !s.isRunning) return
-        val now = SystemClock.elapsedRealtime()
-        if (s.isBreakMode) {
-            val rem = ((breakEndElapsedMs - now) / 1000L).toInt()
-            if (rem <= 0) {
-                activeSegmentStartMs = now
-                breakEndElapsedMs = 0L
-                _timerState.update { it.copy(isBreakMode = false, breakRemainingSeconds = 5 * 60) }
-            } else {
-                _timerState.update { it.copy(breakRemainingSeconds = rem) }
-            }
-        } else {
-            val elapsed = currentFocusedSeconds()
-            if (s.mode == TimerMode.STOPWATCH) {
-                _timerState.update { it.copy(elapsedSeconds = elapsed) }
-            } else {
-                val rem = (s.totalSessionSeconds - elapsed).coerceAtLeast(0)
-                if (rem <= 0) {
-                    timerJob?.cancel()
-                    finishSessionAndCelebrate(s.totalSessionSeconds)
-                } else {
-                    _timerState.update { it.copy(elapsedSeconds = elapsed, remainingSeconds = rem) }
-                }
-            }
-        }
-    }
-
-    private fun startTicker() {
-        timerJob?.cancel()
-        timerJob = viewModelScope.launch {
-            while (true) {
-                delay(500L)
-                val s = _timerState.value
-                if (!s.isRunning || !s.isActiveScreenOpen) break
-                val now = SystemClock.elapsedRealtime()
-                if (s.isBreakMode) {
-                    val rem = ((breakEndElapsedMs - now + 999L) / 1000L).toInt()
-                    if (rem > 0) {
-                        _timerState.update { it.copy(breakRemainingSeconds = rem) }
-                    } else {
-                        activeSegmentStartMs = now
-                        breakEndElapsedMs = 0L
-                        if (preferences.value.blockNotifications) {
-                            PermissionHelper.setFocusDnd(getApplication(), true)
-                        }
-                        _timerState.update { it.copy(isBreakMode = false, breakRemainingSeconds = 5 * 60) }
-                    }
-                } else {
-                    val elapsed = currentFocusedSeconds()
-                    if (s.mode == TimerMode.STOPWATCH) {
-                        _timerState.update { it.copy(elapsedSeconds = elapsed) }
-                    } else {
-                        val rem = (s.totalSessionSeconds - elapsed).coerceAtLeast(0)
-                        if (rem > 0) {
-                            _timerState.update {
-                                it.copy(
-                                    remainingSeconds = rem,
-                                    elapsedSeconds = elapsed
-                                )
-                            }
-                        } else {
-                            finishSessionAndCelebrate(s.totalSessionSeconds)
-                            break
-                        }
-                    }
-                }
-            }
-        }
+        FocusTimerService.sendAction(getApplication(), FocusTimerService.ACTION_TOGGLE_BREAK)
     }
 
     fun endFocusSessionEarly() {
-        val s = _timerState.value
-        val focusedSeconds = currentFocusedSeconds()
-        timerJob?.cancel()
-        ambientEngine.stop()
-        PermissionHelper.setFocusDnd(getApplication(), false)
-        accumulatedFocusedMs = 0L
-        activeSegmentStartMs = 0L
-        breakEndElapsedMs = 0L
-
-        if (focusedSeconds >= 1) {
-            viewModelScope.launch {
-                val key = repository.todayKey()
-                todayDateKey.value = key
-                val (newStreak, dayMinutes, totalSeconds) = repository.recordCompletedSession(
-                    durationSeconds = focusedSeconds,
-                    mode = s.mode.label,
-                    tag = s.tag,
-                    ultraFocus = s.ultraFocusEnabled
-                )
-                val newBest = maxOf(preferences.value.bestStreakDays, newStreak)
-                prefsRepo.updateStreak(newStreak, newBest)
-                syncSessionIfSignedIn(
-                    durationSeconds = focusedSeconds,
-                    mode = s.mode.label,
-                    tag = s.tag,
-                    ultraFocus = s.ultraFocusEnabled,
-                    dayMinutes = dayMinutes,
-                    totalSeconds = totalSeconds,
-                    currentStreak = newStreak,
-                    bestStreak = newBest
-                )
-                refreshUsageStats(dayMinutes)
-                _timerState.update {
-                    it.copy(
-                        isActiveScreenOpen = false,
-                        isRunning = false,
-                        isBreakMode = false,
-                        elapsedSeconds = 0,
-                        showSessionCompletedCelebration = focusedSeconds >= 60,
-                        lastCompletedMinutes = focusedSeconds / 60
-                    )
-                }
-            }
-        } else {
-            _timerState.update {
-                it.copy(
-                    isActiveScreenOpen = false,
-                    isRunning = false,
-                    isBreakMode = false,
-                    elapsedSeconds = 0
-                )
-            }
+        val s = timerState.value
+        // True Strict Mode lock: never allow ending a strict countdown session early
+        if (s.isStrictSessionActive && s.mode != TimerMode.STOPWATCH && s.remainingSeconds > 0) {
+            return
         }
-    }
-
-    private fun finishSessionAndCelebrate(durationSec: Int) {
-        val s = _timerState.value
-        ambientEngine.stop()
-        PermissionHelper.setFocusDnd(getApplication(), false)
-        accumulatedFocusedMs = 0L
-        activeSegmentStartMs = 0L
-        breakEndElapsedMs = 0L
-
-        viewModelScope.launch {
-            val key = repository.todayKey()
-            todayDateKey.value = key
-            val (newStreak, dayMinutes, totalSeconds) = repository.recordCompletedSession(
-                durationSeconds = durationSec,
-                mode = s.mode.label,
-                tag = s.tag,
-                ultraFocus = s.ultraFocusEnabled
-            )
-            val newBest = maxOf(preferences.value.bestStreakDays, newStreak)
-            prefsRepo.updateStreak(newStreak, newBest)
-            syncSessionIfSignedIn(
-                durationSeconds = durationSec,
-                mode = s.mode.label,
-                tag = s.tag,
-                ultraFocus = s.ultraFocusEnabled,
-                dayMinutes = dayMinutes,
-                totalSeconds = totalSeconds,
-                currentStreak = newStreak,
-                bestStreak = newBest
-            )
-            refreshUsageStats(dayMinutes)
-            _timerState.update {
-                it.copy(
-                    isActiveScreenOpen = false,
-                    isRunning = false,
-                    isBreakMode = false,
-                    elapsedSeconds = 0,
-                    showSessionCompletedCelebration = true,
-                    lastCompletedMinutes = (durationSec / 60).coerceAtLeast(1)
-                )
-            }
-        }
+        FocusTimerService.sendAction(getApplication(), FocusTimerService.ACTION_END)
     }
 
     private suspend fun syncSessionIfSignedIn(
@@ -828,11 +659,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (trimmed.isEmpty()) return
         if (_aiState.value is AiCoachUiState.Loading || _aiState.value is AiCoachUiState.Streaming) return
 
-        // Friendly guard when APK was built without GOOGLE_SERVICES_JSON — never show raw FirebaseApp exception!
+        // Use the built-in bilingual Offline Guide whenever Firebase/Gemini isn't configured in standalone APK builds
         if (!isFirebaseInitialized(getApplication())) {
-            _aiState.value = AiCoachUiState.Error(
-                "Sprout AI কোচ চালু করতে GitHub Build-এ GOOGLE_SERVICES_JSON Secret যোগ করতে হবে। অ্যাপের টাইমার, স্ক্রিন টাইম ও ব্লকার সম্পূর্ণ অফলাইনে ফ্রি কাজ করবে!"
-            )
+            viewModelScope.launch {
+                val historySnapshot = chatMessages.value
+                val lastMessage = historySnapshot.lastOrNull()
+                if (lastMessage == null || lastMessage.role != "user" || lastMessage.text != trimmed) {
+                    repository.saveChatMessage("user", trimmed)
+                }
+                val guideReply = SproutOfflineGuide.reply(trimmed)
+                repository.saveChatMessage("model_offline", guideReply)
+                _aiState.value = AiCoachUiState.Idle
+            }
             return
         }
 
@@ -846,7 +684,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _aiState.value = AiCoachUiState.Loading
             try {
                 val reply = aiCoach.streamReply(
-                    historyMessages = historySnapshot,
+                    historyMessages = historySnapshot.filter { it.role != "model_offline" },
                     userPrompt = trimmed
                 ) { partial ->
                     _aiState.value = AiCoachUiState.Streaming(partial)
@@ -865,12 +703,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: Exception) {
                 Log.e("MainViewModel", "AI Coach failed", e)
                 val msg = e.localizedMessage.orEmpty()
-                val friendly = if (msg.contains("FirebaseApp", ignoreCase = true) || msg.contains("initializeApp", ignoreCase = true)) {
-                    "Sprout AI কোচ চালু করতে GOOGLE_SERVICES_JSON Secret কনফিগার করা প্রয়োজন।"
+                if (msg.contains("FirebaseApp", ignoreCase = true) || msg.contains("initializeApp", ignoreCase = true)) {
+                    repository.saveChatMessage("model_offline", SproutOfflineGuide.reply(trimmed))
+                    _aiState.value = AiCoachUiState.Idle
                 } else {
-                    msg.ifBlank { "Couldn't reach Sprout right now. Please try again." }
+                    _aiState.value = AiCoachUiState.Error(
+                        msg.ifBlank { "Couldn't reach Sprout right now. Please try again." }
+                    )
                 }
-                _aiState.value = AiCoachUiState.Error(friendly)
             }
         }
     }
@@ -888,7 +728,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         profileSyncJob?.cancel()
-        timerJob?.cancel()
         ambientEngine.stop()
         super.onCleared()
     }
