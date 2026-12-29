@@ -677,6 +677,7 @@ fun HomeFocusScreen(
                             val (icon, tint, label) = when (cloudSyncState) {
                                 CloudSyncState.Synced -> Triple(Icons.Filled.CloudDone, LimeBright, "Backed up to Google")
                                 CloudSyncState.Syncing -> Triple(Icons.Filled.CloudSync, FlameGold, "Syncing to Google...")
+                                CloudSyncState.LocalOnly -> Triple(Icons.Filled.CloudOff, TextSecondary, "Saved locally on phone")
                                 is CloudSyncState.Error -> Triple(Icons.Filled.CloudOff, Color(0xFFFF8A80), "Offline — sync paused")
                                 CloudSyncState.Idle -> Triple(Icons.Filled.CloudDone, TextSecondary, "Cloud backup ready")
                             }
@@ -706,21 +707,23 @@ fun HomeFocusScreen(
                         }) {
                             Text("Replay Intro", color = TextSecondary)
                         }
-                        TextButton(
-                            onClick = {
-                                showProfileDialog = false
-                                onSignOut()
-                            },
-                            modifier = Modifier.testTag("sign_out_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Logout,
-                                contentDescription = "Sign out",
-                                tint = Color(0xFFFF8A80),
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Sign out", color = Color(0xFFFF8A80))
+                        if (cloudSyncState != CloudSyncState.LocalOnly) {
+                            TextButton(
+                                onClick = {
+                                    showProfileDialog = false
+                                    onSignOut()
+                                },
+                                modifier = Modifier.testTag("sign_out_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Logout,
+                                    contentDescription = "Sign out",
+                                    tint = Color(0xFFFF8A80),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Sign out", color = Color(0xFFFF8A80))
+                            }
                         }
                     }
                 }

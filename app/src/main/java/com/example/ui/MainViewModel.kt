@@ -19,6 +19,7 @@ import com.example.data.ScheduleEntity
 import com.example.data.StreakDayEntity
 import com.example.data.UsageStatsHelper
 import com.example.data.UsageSummaryData
+import com.example.firebase.isFirebaseInitialized
 import com.google.firebase.auth.FirebaseUser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -76,6 +77,7 @@ sealed interface CloudSyncState {
     data object Idle : CloudSyncState
     data object Syncing : CloudSyncState
     data object Synced : CloudSyncState
+    data object LocalOnly : CloudSyncState
     data class Error(val message: String) : CloudSyncState
 }
 
@@ -83,11 +85,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val db = AppDatabase.getInstance(application)
     private val repository = FocusRepository(db)
     private val prefsRepo = PreferencesRepository(application)
-    private val cloudSync = CloudSyncRepository(application)
+    private val cloudSync: CloudSyncRepository? by lazy {
+        if (isFirebaseInitialized(application)) {
+            runCatching { CloudSyncRepository(application) }.getOrNull()
+        } else {
+            null
+        }
+    }
     private val aiCoach = AiCoachRepository()
     private val ambientEngine = AmbientSoundEngine()
 
-    private val _cloudSyncState = MutableStateFlow<CloudSyncState>(CloudSyncState.Idle)
+    private val _cloudSyncState = MutableStateFlow<CloudSyncState>(
+        if (isFirebaseInitialized(application)) CloudSyncState.Idle else CloudSyncState.LocalOnly
+    )
     val cloudSyncState: StateFlow<CloudSyncState> = _cloudSyncState.asStateFlow()
 
     private var profileSyncJob: Job? = null
@@ -196,7 +206,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (actualStreak != currentPrefs.currentStreakDays) {
                 prefsRepo.updateStreak(actualStreak, currentPrefs.bestStreakDays)
                 if (syncedUserId != null) {
-                    cloudSync.updateProfileFields(
+                    cloudSync?.updateProfileFields(
                         currentStreakDays = actualStreak,
                         bestStreakDays = maxOf(currentPrefs.bestStreakDays, actualStreak)
                     )
@@ -206,6 +216,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onUserSignedIn(user: FirebaseUser) {
+        val syncRepo = cloudSync ?: return
         if (syncedUserId == user.uid) return
         syncedUserId = user.uid
         profileSyncJob?.cancel()
@@ -213,7 +224,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _cloudSyncState.value = CloudSyncState.Syncing
             val fallbackName = user.displayName?.takeIf { it.isNotBlank() }
                 ?: preferences.value.userName
-            val result = cloudSync.pullOrCreateProfile(
+            val result = syncRepo.pullOrCreateProfile(
                 fallbackDisplayName = fallbackName,
                 fallbackDailyGoalMinutes = preferences.value.dailyGoalMinutes,
                 fallbackOnboardingCompleted = preferences.value.onboardingCompleted
@@ -234,7 +245,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                     // If user missed a day since last backup, persist the reset streak (0) to Firestore immediately
                     if (recomputedStreak != snapshot.profile.currentStreakDays || best != snapshot.profile.bestStreakDays) {
-                        cloudSync.updateProfileFields(
+                        syncRepo.updateProfileFields(
                             currentStreakDays = recomputedStreak,
                             bestStreakDays = best
                         )
@@ -252,9 +263,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun startProfileObserver(uid: String) {
+        val syncRepo = cloudSync ?: return
         profileSyncJob?.cancel()
         profileSyncJob = viewModelScope.launch {
-            cloudSync.observeProfile(uid).collect { res ->
+            syncRepo.observeProfile(uid).collect { res ->
                 res.onFailure { error ->
                     _cloudSyncState.value = CloudSyncState.Error(
                         error.localizedMessage ?: "Cloud sync paused."
@@ -305,7 +317,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             _showStreakAfterOnboarding.value = true
             if (syncedUserId != null) {
-                cloudSync.updateProfileFields(
+                cloudSync?.updateProfileFields(
                     displayName = userName,
                     dailyGoalMinutes = dailyGoalMinutes,
                     onboardingCompleted = true
@@ -323,7 +335,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             prefsRepo.setUserName(name)
             if (syncedUserId != null) {
-                cloudSync.updateProfileFields(displayName = name)
+                cloudSync?.updateProfileFields(displayName = name)
             }
         }
     }
@@ -332,7 +344,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             prefsRepo.setDailyGoalMinutes(minutes)
             if (syncedUserId != null) {
-                cloudSync.updateProfileFields(dailyGoalMinutes = minutes)
+                cloudSync?.updateProfileFields(dailyGoalMinutes = minutes)
             }
         }
     }
@@ -594,10 +606,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         currentStreak: Int,
         bestStreak: Int
     ) {
+        val syncRepo = cloudSync ?: return
         if (syncedUserId == null) return
         _cloudSyncState.value = CloudSyncState.Syncing
         val status = if (dayMinutes >= 1) "STREAK" else "MISSED"
-        val res = cloudSync.syncCompletedSessionAndStreak(
+        val res = syncRepo.syncCompletedSessionAndStreak(
             dateKey = repository.todayKey(),
             durationSeconds = durationSeconds,
             mode = mode,

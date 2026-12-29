@@ -11,6 +11,7 @@ import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.NoCredentialException
+import com.example.firebase.isFirebaseInitialized
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -49,7 +50,8 @@ object GoogleAuthHelper {
     }
 
     suspend fun attemptAutoSignIn(context: Context): FirebaseUser? {
-        val current = Firebase.auth.currentUser
+        if (!isFirebaseInitialized(context)) return null
+        val current = runCatching { Firebase.auth.currentUser }.getOrNull()
         if (current != null) return current
         val activity = context.findActivity() ?: return null
         val serverClientId = resolveWebClientId(context) ?: return null
@@ -88,6 +90,9 @@ object GoogleAuthHelper {
     }
 
     suspend fun signInWithGoogle(context: Context): Result<FirebaseUser> {
+        if (!isFirebaseInitialized(context)) {
+            return Result.failure(IllegalStateException("Google Sign-In is not configured for this build."))
+        }
         val activity = context.findActivity()
             ?: return Result.failure(IllegalStateException("Unable to open Google Sign-In right now."))
         val serverClientId = resolveWebClientId(context)

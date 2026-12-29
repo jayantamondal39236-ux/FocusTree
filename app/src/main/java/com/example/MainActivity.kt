@@ -29,6 +29,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.firebase.configureAppCheck
+import com.example.firebase.isFirebaseInitialized
 import com.example.ui.MainTab
 import com.example.ui.MainViewModel
 import com.example.ui.auth.GoogleAuthHelper
@@ -86,7 +87,22 @@ class MainActivity : ComponentActivity() {
 private fun FocusTreeRoot() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var currentUser by remember { mutableStateOf<FirebaseUser?>(Firebase.auth.currentUser) }
+    val firebaseReady = remember { isFirebaseInitialized(context) }
+
+    // If built without google-services.json, run seamlessly in local mode instead of crashing on launch
+    if (!firebaseReady) {
+        val localViewModel: MainViewModel = viewModel(key = "local_mode")
+        FocusTreeApp(
+            user = null,
+            viewModel = localViewModel,
+            onSignOut = {}
+        )
+        return
+    }
+
+    var currentUser by remember {
+        mutableStateOf<FirebaseUser?>(runCatching { Firebase.auth.currentUser }.getOrNull())
+    }
     var authChecked by remember { mutableStateOf(false) }
     var isSigningIn by remember { mutableStateOf(false) }
     var authError by remember { mutableStateOf<String?>(null) }
@@ -95,8 +111,8 @@ private fun FocusTreeRoot() {
         val listener = FirebaseAuth.AuthStateListener { auth ->
             currentUser = auth.currentUser
         }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+        runCatching { Firebase.auth.addAuthStateListener(listener) }
+        onDispose { runCatching { Firebase.auth.removeAuthStateListener(listener) } }
     }
 
     LaunchedEffect(Unit) {
@@ -186,7 +202,7 @@ private fun FocusTreeRoot() {
 
 @Composable
 private fun FocusTreeApp(
-    user: FirebaseUser,
+    user: FirebaseUser?,
     viewModel: MainViewModel,
     onSignOut: () -> Unit
 ) {
@@ -216,13 +232,15 @@ private fun FocusTreeApp(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(user.uid, loaded) {
-        if (loaded) {
+    LaunchedEffect(user?.uid, loaded) {
+        if (loaded && user != null) {
             viewModel.onUserSignedIn(user)
         }
     }
 
-    var onboardingStep by remember { mutableStateOf(OnboardingStep.BOT_INTRO) }
+    var onboardingStep by remember(user == null) {
+        mutableStateOf(if (user == null) OnboardingStep.RADAR else OnboardingStep.BOT_INTRO)
+    }
     var selectedTab by remember { mutableStateOf(MainTab.FOCUS) }
     var overlayScreen by remember { mutableStateOf(OverlayScreen.NONE) }
     var showStartTimerSheet by remember { mutableStateOf(false) }
@@ -252,7 +270,7 @@ private fun FocusTreeApp(
                             onBackToRadar = { onboardingStep = OnboardingStep.RADAR },
                             onAskSprout = { prompt -> viewModel.openAiSheet(prompt) },
                             onFinishOnboarding = { name, goal, mins, apps ->
-                                val chosenName = name.ifBlank { user.displayName ?: "J" }
+                                val chosenName = name.ifBlank { user?.displayName ?: "J" }
                                 viewModel.completeOnboarding(chosenName, goal, mins, apps)
                             }
                         )
@@ -332,7 +350,7 @@ private fun FocusTreeApp(
                             todayFocusSeconds = todayFocusSeconds,
                             usageSummary = usageSummary,
                             upcomingSchedule = schedules.firstOrNull { it.isEnabled } ?: schedules.firstOrNull(),
-                            userEmail = user.email,
+                            userEmail = user?.email,
                             cloudSyncState = cloudSyncState,
                             onOpenStartTimerSheet = { showStartTimerSheet = true },
                             onOpenStreakCalendar = { overlayScreen = OverlayScreen.CALENDAR_STREAK },
