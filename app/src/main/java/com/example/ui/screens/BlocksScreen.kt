@@ -25,8 +25,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.FilterAlt
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -37,6 +39,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -49,11 +52,17 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.blocker.PermissionHelper
 import com.example.data.BlockedAppEntity
 import com.example.data.FocusPreferences
+import com.example.data.UsageStatsHelper
 import com.example.ui.components.AppBrandBadge
 import com.example.ui.components.formatMinutesCompact
 import com.example.ui.theme.ForestChipBg
@@ -76,7 +85,21 @@ fun BlocksScreen(
     onToggleSetting: (String, Boolean) -> Unit,
     onOpenHelp: () -> Unit
 ) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var showAddAppDialog by remember { mutableStateOf(false) }
+    var showAccessibilityDisclosure by remember { mutableStateOf(false) }
+    var permStatus by remember { mutableStateOf(PermissionHelper.getStatus(context)) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                permStatus = PermissionHelper.getStatus(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     Box(
         modifier = Modifier
@@ -127,6 +150,65 @@ fun BlocksScreen(
                         }
                     }
                 }
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Real Android Protection Permissions status card
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = Color(0xFF141E11),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Filled.Shield,
+                                contentDescription = null,
+                                tint = LimeBright,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Real Blocking Permissions",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    text = if (permStatus.accessibilityGranted && permStatus.usageAccessGranted) {
+                                        "All core blockers active on your phone"
+                                    } else {
+                                        "Enable below so app limits, Shorts & Reels blocking really work"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary
+                                )
+                            }
+                        }
+
+                        PermissionActionRow(
+                            title = "FocusTree Blocker (Accessibility)",
+                            subtitle = "Blocks distracting apps, Shorts, Reels & Study Mode",
+                            granted = permStatus.accessibilityGranted,
+                            onEnableClick = { showAccessibilityDisclosure = true }
+                        )
+                        PermissionActionRow(
+                            title = "Usage Access",
+                            subtitle = "Live screen time & daily app limits",
+                            granted = permStatus.usageAccessGranted,
+                            onEnableClick = { UsageStatsHelper.openUsageAccessSettings(context) }
+                        )
+                        PermissionActionRow(
+                            title = "Do Not Disturb Access",
+                            subtitle = "Silences notifications during focus sessions",
+                            granted = permStatus.dndAccessGranted,
+                            onEnableClick = { PermissionHelper.openDndSettings(context) }
+                        )
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(14.dp))
 
                 Row(
@@ -373,6 +455,89 @@ fun BlocksScreen(
                 }
             }
         )
+    }
+
+    if (showAccessibilityDisclosure) {
+        AlertDialog(
+            onDismissRequest = { showAccessibilityDisclosure = false },
+            containerColor = ObsidianSurface,
+            title = { Text("Enable FocusTree Blocker", color = TextPrimary) },
+            text = {
+                Text(
+                    "FocusTree uses Android's Accessibility Service only to detect when you open a blocked app, YouTube Shorts, Instagram/Facebook Reels, or distracting social sites, and return you to study.\n\nFocusTree never reads passwords, messages, or personal data.\n\nNext screen: tap Installed/Downloaded apps → FocusTree Blocker → Turn ON.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showAccessibilityDisclosure = false
+                        PermissionHelper.openAccessibilitySettings(context)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = LimeBright, contentColor = OnWhiteButton)
+                ) {
+                    Text("Open Settings")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAccessibilityDisclosure = false }) {
+                    Text("Not now", color = TextSecondary)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun PermissionActionRow(
+    title: String,
+    subtitle: String,
+    granted: Boolean,
+    onEnableClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = ObsidianSurface,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = if (granted) Icons.Filled.CheckCircle else Icons.Filled.Shield,
+                contentDescription = null,
+                tint = if (granted) LimeBright else Color(0xFFFFB74D),
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = title, style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                Text(text = subtitle, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = if (granted) ForestChipBg else LimeBright,
+                modifier = Modifier
+                    .height(48.dp)
+                    .clickable(enabled = !granted, onClick = onEnableClick)
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.padding(horizontal = 14.dp)
+                ) {
+                    Text(
+                        text = if (granted) "Active" else "Enable",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = if (granted) LimeBright else OnWhiteButton
+                    )
+                }
+            }
+        }
     }
 }
 

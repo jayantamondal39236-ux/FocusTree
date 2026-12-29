@@ -83,6 +83,9 @@ interface FocusSessionDao {
     @Query("SELECT COALESCE(SUM(durationSeconds), 0) FROM focus_sessions WHERE dateKey = :dateKey")
     fun getFocusSecondsForDay(dateKey: String): Flow<Int>
 
+    @Query("SELECT COALESCE(SUM(durationSeconds), 0) FROM focus_sessions WHERE dateKey = :dateKey")
+    suspend fun getFocusSecondsForDayOnce(dateKey: String): Int
+
     @Query("SELECT COALESCE(SUM(durationSeconds), 0) FROM focus_sessions")
     suspend fun getTotalFocusSeconds(): Int
 
@@ -151,6 +154,9 @@ interface FocusGroupDao {
 
     @Query("UPDATE focus_groups SET isJoined = :joined, memberCount = memberCount + :delta WHERE id = :id")
     suspend fun setJoined(id: String, joined: Boolean, delta: Int)
+
+    @Query("DELETE FROM focus_groups WHERE isUserGroup = 0")
+    suspend fun deleteNonUserGroups()
 }
 
 @Dao

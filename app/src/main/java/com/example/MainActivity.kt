@@ -89,40 +89,40 @@ private fun FocusTreeRoot() {
     val scope = rememberCoroutineScope()
     val firebaseReady = remember { isFirebaseInitialized(context) }
 
-    // If built without google-services.json, run seamlessly in local mode instead of crashing on launch
-    if (!firebaseReady) {
-        val localViewModel: MainViewModel = viewModel(key = "local_mode")
-        FocusTreeApp(
-            user = null,
-            viewModel = localViewModel,
-            onSignOut = {}
-        )
-        return
-    }
-
     var currentUser by remember {
-        mutableStateOf<FirebaseUser?>(runCatching { Firebase.auth.currentUser }.getOrNull())
+        mutableStateOf<FirebaseUser?>(
+            if (firebaseReady) runCatching { Firebase.auth.currentUser }.getOrNull() else null
+        )
     }
-    var authChecked by remember { mutableStateOf(false) }
+    var authChecked by remember { mutableStateOf(!firebaseReady) }
     var isSigningIn by remember { mutableStateOf(false) }
     var authError by remember { mutableStateOf<String?>(null) }
+    var skippedToLocal by remember { mutableStateOf(false) }
+    var sawIntroThisSession by remember { mutableStateOf(false) }
+    var showAuthPromptFromProfile by remember { mutableStateOf(false) }
 
-    DisposableEffect(Unit) {
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            currentUser = auth.currentUser
+    // Peek local PreferencesRepository to honor prior "Skip" choice immediately on restart
+    val localPrefsRepo = remember { com.example.data.PreferencesRepository(context) }
+    val localPrefs by localPrefsRepo.preferencesFlow.collectAsStateWithLifecycle(initialValue = null)
+
+    if (firebaseReady) {
+        DisposableEffect(Unit) {
+            val listener = FirebaseAuth.AuthStateListener { auth ->
+                currentUser = auth.currentUser
+            }
+            runCatching { Firebase.auth.addAuthStateListener(listener) }
+            onDispose { runCatching { Firebase.auth.removeAuthStateListener(listener) } }
         }
-        runCatching { Firebase.auth.addAuthStateListener(listener) }
-        onDispose { runCatching { Firebase.auth.removeAuthStateListener(listener) } }
+
+        LaunchedEffect(Unit) {
+            if (currentUser == null) {
+                GoogleAuthHelper.attemptAutoSignIn(context)?.let { currentUser = it }
+            }
+            authChecked = true
+        }
     }
 
-    LaunchedEffect(Unit) {
-        if (currentUser == null) {
-            GoogleAuthHelper.attemptAutoSignIn(context)?.let { currentUser = it }
-        }
-        authChecked = true
-    }
-
-    if (!authChecked) {
+    if (!authChecked || localPrefs == null) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -134,29 +134,21 @@ private fun FocusTreeRoot() {
         return
     }
 
-    // Track whether the user finished local onboarding before signing in so first-time users see the radar first
-    var sawIntroThisSession by remember { mutableStateOf(false) }
-    var onboardingStep by remember { mutableStateOf(OnboardingStep.RADAR) }
-
+    val effectiveSkipped = skippedToLocal || (localPrefs?.localModeSkipped == true)
     val user = currentUser
-    if (user == null) {
-        if (!sawIntroThisSession) {
-            AnimatedContent(targetState = onboardingStep, label = "pre_auth_onboarding") { step ->
-                when (step) {
-                    OnboardingStep.RADAR -> OnboardingRadarScreen(
-                        onGetStarted = { sawIntroThisSession = true }
-                    )
-                    OnboardingStep.BOT_INTRO -> {
-                        sawIntroThisSession = true
-                    }
-                }
-            }
+
+    if (user == null && (!effectiveSkipped || showAuthPromptFromProfile)) {
+        if (!sawIntroThisSession && !showAuthPromptFromProfile && !(localPrefs?.onboardingCompleted == true)) {
+            OnboardingRadarScreen(
+                onGetStarted = { sawIntroThisSession = true }
+            )
         } else {
             AuthScreen(
                 isLoading = isSigningIn,
                 errorMessage = authError,
+                firebaseReady = firebaseReady,
                 onGoogleSignInClick = {
-                    if (isSigningIn) return@AuthScreen
+                    if (isSigningIn || !firebaseReady) return@AuthScreen
                     isSigningIn = true
                     authError = null
                     scope.launch {
@@ -164,11 +156,12 @@ private fun FocusTreeRoot() {
                         result.fold(
                             onSuccess = { signedInUser ->
                                 currentUser = signedInUser
+                                showAuthPromptFromProfile = false
                                 authError = null
                             },
                             onFailure = { err ->
                                 authError = if (err is GetCredentialCancellationException) {
-                                    "Sign-in cancelled. Tap below to back up your focus data."
+                                    "Sign-in cancelled. You can tap Skip below to save locally."
                                 } else {
                                     err.localizedMessage ?: "Couldn't sign in with Google. Please try again."
                                 }
@@ -176,22 +169,39 @@ private fun FocusTreeRoot() {
                         )
                         isSigningIn = false
                     }
+                },
+                onSkipClick = {
+                    scope.launch {
+                        localPrefsRepo.setLocalModeSkipped(true)
+                    }
+                    skippedToLocal = true
+                    showAuthPromptFromProfile = false
                 }
             )
         }
         return
     }
 
-    // Signed-in state: key entire tree + ViewModel by uid so listeners never leak across accounts
-    key(user.uid) {
-        val viewModel: MainViewModel = viewModel(key = user.uid)
+    // Signed-in OR local Skip mode
+    key(user?.uid ?: "local_mode") {
+        val viewModel: MainViewModel = viewModel(key = user?.uid ?: "local_mode")
         FocusTreeApp(
             user = user,
+            firebaseReady = firebaseReady,
             viewModel = viewModel,
+            onSignInRequest = if (firebaseReady && user == null) {
+                { showAuthPromptFromProfile = true }
+            } else {
+                null
+            },
             onSignOut = {
                 scope.launch {
                     viewModel.prepareSignOut()
-                    GoogleAuthHelper.signOutGoogle(context)
+                    if (firebaseReady) {
+                        GoogleAuthHelper.signOutGoogle(context)
+                    }
+                    localPrefsRepo.setLocalModeSkipped(false)
+                    skippedToLocal = false
                     sawIntroThisSession = true
                     currentUser = null
                 }
@@ -203,7 +213,9 @@ private fun FocusTreeRoot() {
 @Composable
 private fun FocusTreeApp(
     user: FirebaseUser?,
+    firebaseReady: Boolean,
     viewModel: MainViewModel,
+    onSignInRequest: (() -> Unit)?,
     onSignOut: () -> Unit
 ) {
     val loaded by viewModel.preferencesLoaded.collectAsStateWithLifecycle()
@@ -225,7 +237,7 @@ private fun FocusTreeApp(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.recheckStrictStreak()
+                viewModel.onAppResumed()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -238,8 +250,8 @@ private fun FocusTreeApp(
         }
     }
 
-    var onboardingStep by remember(user == null) {
-        mutableStateOf(if (user == null) OnboardingStep.RADAR else OnboardingStep.BOT_INTRO)
+    var onboardingStep by remember(preferences.localModeSkipped, user?.uid) {
+        mutableStateOf(OnboardingStep.BOT_INTRO)
     }
     var selectedTab by remember { mutableStateOf(MainTab.FOCUS) }
     var overlayScreen by remember { mutableStateOf(OverlayScreen.NONE) }
@@ -363,7 +375,8 @@ private fun FocusTreeApp(
                                 onboardingStep = OnboardingStep.RADAR
                                 viewModel.replayOnboarding()
                             },
-                            onSignOut = onSignOut
+                            onSignOut = onSignOut,
+                            onSignInRequest = onSignInRequest
                         )
                         MainTab.SCHEDULE -> ScheduleScreen(
                             schedules = schedules,

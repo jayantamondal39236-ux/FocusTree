@@ -32,6 +32,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -44,6 +45,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,6 +63,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.data.DayUsageBar
 import com.example.data.UsageStatsHelper
 import com.example.data.UsageSummaryData
@@ -92,9 +97,21 @@ fun UsageStatsScreen(
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     LaunchedEffect(Unit) {
         onRefreshUsage()
+    }
+
+    // Crucial: immediately re-check Usage Access and reload screen time when returning from Android Settings!
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                onRefreshUsage()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     var selectedTab by remember { mutableStateOf("Daily") }
@@ -230,7 +247,7 @@ fun UsageStatsScreen(
                     }
                 }
 
-                // Grant real Usage Access banner when permission not yet granted
+                // Grant real Usage Access banner when permission not yet granted, or live status pill when granted
                 if (!usageSummary.hasUsagePermission) {
                     item {
                         Surface(
@@ -249,7 +266,7 @@ fun UsageStatsScreen(
                                         color = LimeBright
                                     )
                                     Text(
-                                        "Grant Usage Access to see real time per-app screen time. Currently showing FocusTree tracked minutes.",
+                                        "Tap Allow, find FocusTree, turn ON Usage Access, then return here.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = TextSecondary
                                     )
@@ -261,6 +278,33 @@ fun UsageStatsScreen(
                                     modifier = Modifier.height(48.dp)
                                 ) {
                                     Text("Allow", style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    item {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color(0xFF142211)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Filled.Check, contentDescription = null, tint = LimeBright, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        "Live device stats active",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = LimeBright
+                                    )
+                                }
+                                IconButton(onClick = onRefreshUsage) {
+                                    Icon(Icons.Filled.Refresh, contentDescription = "Refresh stats", tint = LimeBright)
                                 }
                             }
                         }

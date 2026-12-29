@@ -18,18 +18,25 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -51,6 +58,7 @@ import com.example.data.BlockedAppEntity
 import com.example.ui.TimerMode
 import com.example.ui.TimerUiState
 import com.example.ui.components.AppBrandBadge
+import com.example.ui.components.formatMinutesCompact
 import com.example.ui.theme.ColorTokens
 import com.example.ui.theme.FlameGold
 import com.example.ui.theme.FlameYellowCard
@@ -170,9 +178,9 @@ fun StartTimerSheet(
                         )
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = "${timerState.plannedFocusMinutes} mins",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = TextSecondary
+                                text = formatMinutesCompact(timerState.plannedFocusMinutes),
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = LimeBright
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Icon(
@@ -184,31 +192,108 @@ fun StartTimerSheet(
                     }
 
                     if (showTimePicker) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            listOf(15, 25, 45, 60, 90).forEach { mins ->
-                                val selected = timerState.plannedFocusMinutes == mins
+                            // Exact 5-minute stepper (-5m / duration / +5m) up to 3h (180m)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = if (selected) LimeBright else ObsidianSurface,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
-                                        .clickable {
-                                            onSelectMinutes(mins)
-                                            showTimePicker = false
-                                        }
+                                    shape = CircleShape,
+                                    color = ObsidianSurface,
+                                    modifier = Modifier.size(48.dp)
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text(
-                                            text = "${mins}m",
-                                            color = if (selected) OnWhiteButton else TextPrimary,
-                                            style = MaterialTheme.typography.labelLarge
-                                        )
+                                    IconButton(
+                                        onClick = {
+                                            val next = ((timerState.plannedFocusMinutes - 5).coerceAtLeast(5) / 5) * 5
+                                            onSelectMinutes(next)
+                                        },
+                                        modifier = Modifier.testTag("timer_minus_5_button")
+                                    ) {
+                                        Icon(Icons.Filled.Remove, contentDescription = "Subtract 5 minutes", tint = TextPrimary)
+                                    }
+                                }
+
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        text = formatMinutesCompact(timerState.plannedFocusMinutes),
+                                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = LimeBright
+                                    )
+                                    Text(
+                                        text = "5 min steps • up to 3h",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextSecondary
+                                    )
+                                }
+
+                                Surface(
+                                    shape = CircleShape,
+                                    color = ObsidianSurface,
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    IconButton(
+                                        onClick = {
+                                            val next = (((timerState.plannedFocusMinutes + 5) / 5) * 5).coerceAtMost(180)
+                                            onSelectMinutes(next)
+                                        },
+                                        modifier = Modifier.testTag("timer_plus_5_button")
+                                    ) {
+                                        Icon(Icons.Filled.Add, contentDescription = "Add 5 minutes", tint = TextPrimary)
+                                    }
+                                }
+                            }
+
+                            Slider(
+                                value = timerState.plannedFocusMinutes.coerceIn(5, 180).toFloat(),
+                                onValueChange = { raw ->
+                                    val snapped = (Math.round(raw / 5f) * 5).coerceIn(5, 180)
+                                    onSelectMinutes(snapped)
+                                },
+                                valueRange = 5f..180f,
+                                steps = 34, // exact 5-minute increments between 5 and 180
+                                colors = SliderDefaults.colors(
+                                    thumbColor = LimeBright,
+                                    activeTrackColor = LimeBright,
+                                    inactiveTrackColor = ObsidianSurface
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("timer_duration_slider")
+                            )
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(bottom = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                listOf(5, 15, 25, 45, 60, 90, 120, 150, 180).forEach { mins ->
+                                    val selected = timerState.plannedFocusMinutes == mins
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (selected) LimeBright else ObsidianSurface,
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .clickable { onSelectMinutes(mins) }
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.padding(horizontal = 14.dp)
+                                        ) {
+                                            Text(
+                                                text = formatMinutesCompact(mins),
+                                                color = if (selected) OnWhiteButton else TextPrimary,
+                                                style = MaterialTheme.typography.labelLarge
+                                            )
+                                        }
                                     }
                                 }
                             }

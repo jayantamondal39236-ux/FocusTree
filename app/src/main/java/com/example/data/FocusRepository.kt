@@ -13,6 +13,9 @@ class FocusRepository(
 
     fun todayKey(): String = dateFormatter.format(Date())
 
+    fun focusSecondsForDay(dateKey: String): Flow<Int> =
+        db.focusSessionDao().getFocusSecondsForDay(dateKey)
+
     val allSessions: Flow<List<FocusSessionEntity>> = db.focusSessionDao().getAllSessions()
     val todayFocusSeconds: Flow<Int> = db.focusSessionDao().getFocusSecondsForDay(todayKey())
     val blockedApps: Flow<List<BlockedAppEntity>> = db.blockedAppDao().getAllApps()
@@ -63,17 +66,8 @@ class FocusRepository(
                 )
             )
         }
-        if (db.focusGroupDao().count() == 0) {
-            db.focusGroupDao().insertAll(
-                listOf(
-                    FocusGroupEntity("g1", "10th topper", "16k+ members", 16240, false, false, "Board Exams"),
-                    FocusGroupEntity("g2", "studious guyss!~♡10th", "883 members", 883, false, false, "Study Club"),
-                    FocusGroupEntity("g3", "Next Toppers", "6.4k+ members", 6412, false, false, "Daily Goals"),
-                    FocusGroupEntity("g4", "JEE & NEET Warriors", "12.1k+ members", 12104, false, false, "Competitive"),
-                    FocusGroupEntity("g5", "Coding Night Owls", "4.2k+ members", 4218, false, false, "Deep Work")
-                )
-            )
-        }
+        // Clean out any legacy fake pre-seeded groups so users never see fabricated member counts
+        db.focusGroupDao().deleteNonUserGroups()
         // Start honestly at 0m focus and 0 day streak — no fake seeded session!
     }
 
@@ -98,10 +92,9 @@ class FocusRepository(
                 ultraFocus = ultraFocus
             )
         )
-        val existing = db.streakDayDao().getByDate(today)
-        val addedMinutes = (safeDuration / 60).coerceAtLeast(if (safeDuration >= 60) 1 else 0)
-        val newDayMinutes = (existing?.focusMinutes ?: 0) + addedMinutes
-        // Require at least 1 full minute of focus to earn today's streak flame
+        val totalDaySeconds = db.focusSessionDao().getFocusSecondsForDayOnce(today)
+        val newDayMinutes = totalDaySeconds / 60
+        // Require at least 1 full minute of total focus today to earn today's streak flame
         if (newDayMinutes >= 1) {
             db.streakDayDao().upsert(
                 StreakDayEntity(

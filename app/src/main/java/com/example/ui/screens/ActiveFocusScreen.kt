@@ -70,6 +70,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -78,6 +79,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.blocker.PermissionHelper
 import com.example.data.BlockedAppEntity
 import com.example.data.FocusPreferences
 import com.example.ui.TimerMode
@@ -633,12 +635,40 @@ fun ActiveFocusScreen(
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                val ctx = LocalContext.current
+                val status = remember(showUltraSettingsSheet) { PermissionHelper.getStatus(ctx) }
                 Text(
                     text = "Ultra Focus Settings",
                     style = MaterialTheme.typography.titleLarge,
                     color = TextPrimary,
                     modifier = Modifier.padding(bottom = 4.dp)
                 )
+                if (!status.accessibilityGranted || !status.dndAccessGranted) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xFF282210),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                if (!status.accessibilityGranted) {
+                                    PermissionHelper.openAccessibilitySettings(ctx)
+                                } else {
+                                    PermissionHelper.openDndSettings(ctx)
+                                }
+                            }
+                    ) {
+                        Text(
+                            text = if (!status.accessibilityGranted) {
+                                "Tap to enable Accessibility Blocker so YouTube Study Mode & app blocking work on device."
+                            } else {
+                                "Tap to grant Do Not Disturb access so Block Notifications really silences alerts."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = FlameGold,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                        )
+                    }
+                }
 
                 UltraSettingRow(
                     icon = Icons.Filled.Bolt,

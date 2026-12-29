@@ -225,34 +225,70 @@ fun GroupsScreen(
                 }
             }
 
-            item {
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Suggested groups",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = TextPrimary
-                    )
-                    if (suggested.size > 3) {
+            if (suggested.isNotEmpty()) {
+                item {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
-                            text = if (showAllSuggested) "Show less" else "View all",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = LimeBright,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { showAllSuggested = !showAllSuggested }
-                                .padding(horizontal = 8.dp, vertical = 10.dp)
+                            text = "Suggested groups",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = TextPrimary
                         )
+                        if (suggested.size > 3) {
+                            Text(
+                                text = if (showAllSuggested) "Show less" else "View all",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = LimeBright,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { showAllSuggested = !showAllSuggested }
+                                    .padding(horizontal = 8.dp, vertical = 10.dp)
+                            )
+                        }
                     }
                 }
-            }
 
-            items(visibleSuggested, key = { it.id }) { group ->
-                GroupCard(group = group, onToggleJoin = { onToggleJoin(group) })
+                items(visibleSuggested, key = { it.id }) { group ->
+                    GroupCard(group = group, onToggleJoin = { onToggleJoin(group) })
+                }
+            } else if (joinedGroups.isEmpty()) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = ObsidianSurface,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 28.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Groups,
+                                contentDescription = null,
+                                tint = TextSecondary,
+                                modifier = Modifier.size(36.dp)
+                            )
+                            Text(
+                                text = "No focus groups yet",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = "Create your own study group above and invite your friends to stay consistent together.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                            )
+                        }
+                    }
+                }
             }
 
             item { Spacer(modifier = Modifier.height(104.dp)) }

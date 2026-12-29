@@ -54,11 +54,16 @@ import com.example.ui.theme.OnWhiteButton
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.foundation.BorderStroke
+
 @Composable
 fun AuthScreen(
     isLoading: Boolean,
     errorMessage: String?,
-    onGoogleSignInClick: () -> Unit
+    firebaseReady: Boolean = true,
+    onGoogleSignInClick: () -> Unit,
+    onSkipClick: () -> Unit = {}
 ) {
     Box(
         modifier = Modifier
@@ -196,7 +201,7 @@ fun AuthScreen(
 
                 Button(
                     onClick = onGoogleSignInClick,
-                    enabled = !isLoading,
+                    enabled = !isLoading && firebaseReady,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(58.dp)
@@ -205,8 +210,8 @@ fun AuthScreen(
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Color.White,
                         contentColor = OnWhiteButton,
-                        disabledContainerColor = Color.White.copy(alpha = 0.7f),
-                        disabledContentColor = OnWhiteButton
+                        disabledContainerColor = Color.White.copy(alpha = 0.45f),
+                        disabledContentColor = OnWhiteButton.copy(alpha = 0.7f)
                     )
                 ) {
                     if (isLoading) {
@@ -221,7 +226,6 @@ fun AuthScreen(
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
                         )
                     } else {
-                        // Clean Google "G" badge
                         Box(
                             modifier = Modifier
                                 .size(24.dp)
@@ -247,10 +251,36 @@ fun AuthScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(10.dp))
+
+                OutlinedButton(
+                    onClick = onSkipClick,
+                    enabled = !isLoading,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .testTag("skip_sign_in_button"),
+                    shape = RoundedCornerShape(30.dp),
+                    border = BorderStroke(1.dp, LimeBright.copy(alpha = 0.55f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = LimeBright)
+                ) {
+                    Text(
+                        text = "Skip — Save on this phone",
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 15.sp
+                        )
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
 
                 Text(
-                    text = "Securely encrypted via Firebase & Google",
+                    text = if (firebaseReady) {
+                        "Google keeps backups forever • Skip saves locally"
+                    } else {
+                        "Google Cloud not configured in this build — tap Skip to use locally"
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary.copy(alpha = 0.85f),
                     textAlign = TextAlign.Center

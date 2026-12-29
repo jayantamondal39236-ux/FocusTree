@@ -104,7 +104,8 @@ fun HomeFocusScreen(
     onUpdateUserName: (String) -> Unit,
     onUpdateDailyGoal: (Int) -> Unit,
     onReplayOnboarding: () -> Unit,
-    onSignOut: () -> Unit = {}
+    onSignOut: () -> Unit = {},
+    onSignInRequest: (() -> Unit)? = null
 ) {
     val todayFocusMinutes = (todayFocusSeconds / 60).coerceAtLeast(0)
     val goalMinutes = preferences.dailyGoalMinutes.coerceAtLeast(30)
@@ -707,7 +708,7 @@ fun HomeFocusScreen(
                         }) {
                             Text("Replay Intro", color = TextSecondary)
                         }
-                        if (cloudSyncState != CloudSyncState.LocalOnly) {
+                        if (userEmail != null && cloudSyncState != CloudSyncState.LocalOnly) {
                             TextButton(
                                 onClick = {
                                     showProfileDialog = false
@@ -723,6 +724,16 @@ fun HomeFocusScreen(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("Sign out", color = Color(0xFFFF8A80))
+                            }
+                        } else if (onSignInRequest != null) {
+                            TextButton(
+                                onClick = {
+                                    showProfileDialog = false
+                                    onSignInRequest()
+                                },
+                                modifier = Modifier.testTag("profile_sign_in_button")
+                            ) {
+                                Text("Sign in with Google", color = LimeBright)
                             }
                         }
                     }

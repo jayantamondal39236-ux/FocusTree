@@ -33,7 +33,8 @@ data class FocusPreferences(
     val focusLock: Boolean = false,
     val streakFreezesLeft: Int = 2,
     val bestStreakDays: Int = 0,
-    val currentStreakDays: Int = 0
+    val currentStreakDays: Int = 0,
+    val localModeSkipped: Boolean = false
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -58,6 +59,7 @@ class PreferencesRepository(private val context: Context) {
         val STREAK_FREEZES_LEFT = intPreferencesKey("streak_freezes_left")
         val BEST_STREAK_DAYS = intPreferencesKey("best_streak_days")
         val CURRENT_STREAK_DAYS = intPreferencesKey("current_streak_days")
+        val LOCAL_MODE_SKIPPED = booleanPreferencesKey("local_mode_skipped")
     }
 
     val preferencesFlow: Flow<FocusPreferences> = context.dataStore.data.map { prefs ->
@@ -81,7 +83,8 @@ class PreferencesRepository(private val context: Context) {
             focusLock = prefs[Keys.FOCUS_LOCK] ?: false,
             streakFreezesLeft = prefs[Keys.STREAK_FREEZES_LEFT] ?: 2,
             bestStreakDays = prefs[Keys.BEST_STREAK_DAYS] ?: 0,
-            currentStreakDays = prefs[Keys.CURRENT_STREAK_DAYS] ?: 0
+            currentStreakDays = prefs[Keys.CURRENT_STREAK_DAYS] ?: 0,
+            localModeSkipped = prefs[Keys.LOCAL_MODE_SKIPPED] ?: false
         )
     }
 
@@ -149,6 +152,10 @@ class PreferencesRepository(private val context: Context) {
             prefs[Keys.BEST_STREAK_DAYS] = maxOf(bestStreak, currentStreak).coerceAtLeast(0)
             if (onboardingCompleted) prefs[Keys.ONBOARDING_COMPLETED] = true
         }
+    }
+
+    suspend fun setLocalModeSkipped(skipped: Boolean) {
+        context.dataStore.edit { it[Keys.LOCAL_MODE_SKIPPED] = skipped }
     }
 
     suspend fun resetOnboarding() {
