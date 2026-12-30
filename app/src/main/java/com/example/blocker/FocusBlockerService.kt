@@ -96,6 +96,35 @@ class FocusBlockerService : AccessibilityService() {
             "com.facebook.katana:id/fb_shorts_viewer_container"
         )
 
+        private val YT_VIDEO_TITLE_IDS = listOf(
+            "com.google.android.youtube:id/title",
+            "com.google.android.youtube:id/video_title",
+            "com.google.android.youtube:id/player_title",
+            "com.google.android.youtube:id/video_info_title"
+        )
+
+        private val YT_NON_STUDY_KEYWORDS = listOf(
+            "prank", "comedy", "roast", "vlog", "reaction", "funny", "meme", "memes",
+            "gameplay", "free fire", "bgmi", "pubg", "minecraft", "gta", "valorant",
+            "movie", "full movie", "trailer", "teaser", "song", "music video", "lyrics video",
+            "dj ", "remix", "gossip", "celebrity", "cartoon", "anime", "shorts", "reels",
+            "viral", "whatsapp status", "highlights", "ipl", "cricket match", "unboxing",
+            "challenge", "episode", "serial", "natok", "standup", "tiktok",
+            "ফানি", "কমেডি", "গান", "মুভি", "গেম", "ভাইরাল", "রোস্ট", "নাটক", "ব্লগ", "ট্রেলার", "মজার"
+        )
+
+        private val YT_STUDY_ALLOW_KEYWORDS = listOf(
+            "study", "lecture", "class", "chapter", "lesson", "tutorial", "course",
+            "exam", "test", "mcq", "notes", "revision", "solved", "solution", "formula",
+            "math", "maths", "physics", "chemistry", "biology", "science", "history",
+            "geography", "economics", "english", "grammar", "bengali", "bangla", "hindi",
+            "coding", "programming", "python", "java", "kotlin", "computer", "upsc",
+            "neet", "jee", "ssc", "hsc", "wbcs", "cbse", "icse", "ncert", "board",
+            "preparation", "guide", "explain", "concept", "one shot", "syllabus",
+            "ক্লাস", "অধ্যায়", "পড়া", "গণিত", "পদার্থ", "রসায়ন", "জীববিজ্ঞান",
+            "বিজ্ঞান", "ইংরেজি", "বাংলা", "ইতিহাস", "ভূগোল", "সমাধান", "নোটস", "পরীক্ষা", "মাধ্যমিক", "উচ্চ মাধ্যমিক"
+        )
+
         private val SYSTEM_SAFE_PACKAGES = setOf(
             "com.android.systemui",
             "com.google.android.inputmethod.latin",
@@ -111,7 +140,8 @@ class FocusBlockerService : AccessibilityService() {
 
         val config = BlockerStateStore.readConfig(this)
         val now = SystemClock.elapsedRealtime()
-        if (now - lastActionMs < 600L) return
+        val throttleMs = if (pkg == YT_PACKAGE) 350L else 600L
+        if (now - lastActionMs < throttleMs) return
 
         val focusShieldOn = config.isAnyFocusShieldActive()
         val root = rootInActiveWindow
@@ -170,25 +200,25 @@ class FocusBlockerService : AccessibilityService() {
 
         if (root == null) return
 
-        // 5. YouTube Study Mode (block Shorts AND distracting Home feed; allow Search & study videos!)
+        // 5. YouTube Study Mode (block Shorts, Home/Subscriptions feeds, AND non-study videos!)
         if (pkg == YT_PACKAGE) {
             val studyModeActive = config.youtubeStudyMode && focusShieldOn
-            if (config.blockYoutubeShorts || studyModeActive) {
-                if (containsAnyViewId(root, YT_SHORTS_VIEW_IDS)) {
-                    lastActionMs = now
-                    performGlobalAction(GLOBAL_ACTION_BACK)
-                    showThrottledToast("YouTube Shorts blocked — keep studying!")
-                    return
-                }
+            val shortsSelected = containsSelectedLabelPartial(root, "Shorts")
+            if ((config.blockYoutubeShorts || studyModeActive) &&
+                (shortsSelected || containsAnyViewId(root, YT_SHORTS_VIEW_IDS))
+            ) {
+                lastActionMs = now
+                performGlobalAction(GLOBAL_ACTION_BACK)
+                showThrottledToast("YouTube Shorts blocked — keep studying!")
+                return
             }
-            if (studyModeActive && isOnYoutubeHomeFeed(root)) {
-                // Click Search button automatically if visible so the student lands right on Search!
+            if (studyModeActive && isOnYoutubeDistractingFeed(root)) {
                 val clickedSearch = tryClickYoutubeSearch(root)
                 lastActionMs = now
                 if (!clickedSearch) {
                     performGlobalAction(GLOBAL_ACTION_BACK)
                 }
-                showThrottledToast("Study Mode: Home feed blocked — use Search for videos!")
+                showThrottledToast("Study Mode: Home feed blocked — use Search for lessons!")
                 return
             }
             if (config.blockKeywords && config.blockedKeywords.isNotEmpty() && containsBlockedKeywordInNode(root, YT_PACKAGE, config.blockedKeywords)) {
@@ -196,6 +226,15 @@ class FocusBlockerService : AccessibilityService() {
                 performGlobalAction(GLOBAL_ACTION_BACK)
                 showThrottledToast("Keyword Shield blocked distracting search!")
                 return
+            }
+            if (studyModeActive && config.strictYoutubeStudyFilter) {
+                val videoReason = checkNonStudyYoutubeContent(root, config.blockedKeywords)
+                if (videoReason != null) {
+                    lastActionMs = now
+                    performGlobalAction(GLOBAL_ACTION_BACK)
+                    showThrottledToast("Study Mode blocked non-study video ($videoReason)")
+                    return
+                }
             }
         }
 
@@ -257,10 +296,58 @@ class FocusBlockerService : AccessibilityService() {
         }
     }
 
-    private fun isOnYoutubeHomeFeed(root: AccessibilityNodeInfo): Boolean {
+    private fun isOnYoutubeDistractingFeed(root: AccessibilityNodeInfo): Boolean {
         // Never interrupt active video watching or Search input
         if (containsAnyViewId(root, YT_VIDEO_OR_SEARCH_IDS)) return false
-        return containsSelectedLabel(root, "Home")
+        return containsSelectedLabelPartial(root, "Home") ||
+            containsSelectedLabelPartial(root, "Subscriptions") ||
+            containsSelectedLabelPartial(root, "Shorts")
+    }
+
+    private fun checkNonStudyYoutubeContent(
+        root: AccessibilityNodeInfo,
+        userKeywords: Set<String>
+    ): String? {
+        // Check active search text or video title when player is open
+        val candidateTexts = mutableListOf<String>()
+        val searchIds = listOf(
+            "com.google.android.youtube:id/search_edit_text",
+            "com.google.android.youtube:id/search_query",
+            "com.google.android.youtube:id/search_box"
+        )
+        for (id in searchIds) {
+            val nodes = runCatching { root.findAccessibilityNodeInfosByViewId(id) }.getOrNull().orEmpty()
+            nodes.forEach { n -> n.text?.toString()?.takeIf { it.isNotBlank() }?.let(candidateTexts::add) }
+        }
+        val isWatchingVideo = containsAnyViewId(root, listOf("com.google.android.youtube:id/watch_player", "com.google.android.youtube:id/player_fragment_container"))
+        if (isWatchingVideo) {
+            for (id in YT_VIDEO_TITLE_IDS) {
+                val nodes = runCatching { root.findAccessibilityNodeInfosByViewId(id) }.getOrNull().orEmpty()
+                nodes.forEach { n -> n.text?.toString()?.takeIf { it.length >= 4 }?.let(candidateTexts::add) }
+            }
+        }
+        if (candidateTexts.isEmpty()) return null
+
+        val combined = candidateTexts.joinToString(" ").lowercase()
+        val matchedCustom = userKeywords.firstOrNull { kw -> kw.isNotBlank() && kw.lowercase() in combined }
+        if (matchedCustom != null) return matchedCustom
+
+        val hasStudySignal = YT_STUDY_ALLOW_KEYWORDS.any { it in combined }
+        val matchedEntertainment = YT_NON_STUDY_KEYWORDS.firstOrNull { it in combined }
+        if (matchedEntertainment != null && !hasStudySignal) {
+            return matchedEntertainment
+        }
+        return null
+    }
+
+    private fun containsSelectedLabelPartial(root: AccessibilityNodeInfo, label: String): Boolean {
+        val matches = runCatching { root.findAccessibilityNodeInfosByText(label) }.getOrNull().orEmpty()
+        return matches.any { node ->
+            val desc = node.contentDescription?.toString().orEmpty()
+            val text = node.text?.toString().orEmpty()
+            val matched = text.contains(label, ignoreCase = true) || desc.contains(label, ignoreCase = true)
+            matched && (node.isSelected || node.parent?.isSelected == true)
+        }
     }
 
     private fun tryClickYoutubeSearch(root: AccessibilityNodeInfo): Boolean {

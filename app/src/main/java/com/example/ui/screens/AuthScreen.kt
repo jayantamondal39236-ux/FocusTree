@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -62,9 +63,13 @@ fun AuthScreen(
     isLoading: Boolean,
     errorMessage: String?,
     firebaseReady: Boolean = true,
+    isFromSettings: Boolean = false,
     onGoogleSignInClick: () -> Unit,
     onSkipClick: () -> Unit = {}
 ) {
+    if (isFromSettings && !isLoading) {
+        BackHandler { onSkipClick() }
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -134,7 +139,11 @@ fun AuthScreen(
                 Spacer(modifier = Modifier.height(10.dp))
 
                 Text(
-                    text = "Sign in so your focus minutes, 8h daily goals, and streaks stay safe even if you reinstall or reset your phone.",
+                    text = if (isFromSettings) {
+                        "Your current phone sessions, streaks, diary entries, and habits will be safely merged with your Google account — nothing is lost."
+                    } else {
+                        "Sign in so your focus minutes, 8h daily goals, and streaks stay safe even if you reinstall or reset your phone."
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary,
                     textAlign = TextAlign.Center,
@@ -265,7 +274,7 @@ fun AuthScreen(
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = LimeBright)
                 ) {
                     Text(
-                        text = "Skip — Save on this phone",
+                        text = if (isFromSettings) "Back to FocusTree" else "Skip — Save on this phone",
                         style = MaterialTheme.typography.titleSmall.copy(
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 15.sp
@@ -276,10 +285,10 @@ fun AuthScreen(
                 Spacer(modifier = Modifier.height(10.dp))
 
                 Text(
-                    text = if (firebaseReady) {
-                        "Google keeps backups forever • Skip saves locally"
-                    } else {
-                        "Google Cloud not configured in this build — tap Skip to use locally"
+                    text = when {
+                        !firebaseReady -> "Google Cloud not configured in this build — tap Back/Skip to use locally"
+                        isFromSettings -> "All existing local data is kept & merged safely"
+                        else -> "Google keeps backups forever • Skip saves locally (you can sign in anytime)"
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary.copy(alpha = 0.85f),

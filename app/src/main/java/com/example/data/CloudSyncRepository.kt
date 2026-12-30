@@ -244,6 +244,90 @@ class CloudSyncRepository(context: Context) {
         }
     }
 
+    suspend fun uploadMergedLocalData(
+        localOnlySessions: List<FocusSessionEntity>,
+        mergedStreakDays: List<StreakDayEntity>,
+        newTotalFocusSeconds: Int,
+        currentStreakDays: Int,
+        bestStreakDays: Int,
+        lastFocusDateKey: String
+    ): Result<Unit> {
+        val uid = runCatching { requireUserId() }.getOrElse {
+            return Result.failure(it)
+        }
+        val basePath = "users/$uid"
+        return try {
+            // Upload each local-only session without an `id` field in the document map
+            localOnlySessions.forEach { s ->
+                val sessionId = "s_${s.timestamp}_${UUID.randomUUID().toString().take(8)}"
+                val safeMode = if (s.mode in allowedModes) s.mode else "Timer"
+                val safeTag = s.tag.trim().ifBlank { "Untagged" }.take(40)
+                val safeDuration = s.durationSeconds.coerceIn(1, 86400)
+                val safeDateKey = s.dateKey.take(12)
+                val payload = mapOf(
+                    "userId" to uid,
+                    "dateKey" to safeDateKey,
+                    "durationSeconds" to safeDuration,
+                    "mode" to safeMode,
+                    "tag" to safeTag,
+                    "ultraFocus" to s.ultraFocus,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                userDocRef(uid).collection("sessions").document(sessionId).set(payload).await()
+            }
+
+            // Upsert merged streak days preserving immutable createdAt
+            mergedStreakDays.forEach { d ->
+                val safeDateKey = d.dateKey.take(12)
+                val safeStatus = if (d.status in allowedStatuses) d.status else "STREAK"
+                val safeMins = d.focusMinutes.coerceIn(0, 1440)
+                val streakRef = userDocRef(uid).collection("streaks").document(safeDateKey)
+                val existing = streakRef.get().await()
+                if (existing.exists()) {
+                    val prevMins = existing.getLong("focusMinutes")?.toInt() ?: 0
+                    if (safeMins > prevMins || existing.getString("status") != safeStatus) {
+                        streakRef.update(
+                            mapOf(
+                                "status" to safeStatus,
+                                "focusMinutes" to maxOf(prevMins, safeMins),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
+                } else {
+                    streakRef.set(
+                        mapOf(
+                            "userId" to uid,
+                            "dateKey" to safeDateKey,
+                            "status" to safeStatus,
+                            "focusMinutes" to safeMins,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+
+            userDocRef(uid).update(
+                mapOf(
+                    "totalFocusSeconds" to newTotalFocusSeconds.coerceAtLeast(0),
+                    "currentStreakDays" to currentStreakDays.coerceAtLeast(0),
+                    "bestStreakDays" to maxOf(bestStreakDays, currentStreakDays).coerceAtLeast(0),
+                    "lastFocusDateKey" to lastFocusDateKey.take(16),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, basePath)
+            Result.failure(e)
+        }
+    }
+
     private fun sanitizeDisplayName(raw: String): String {
         return raw.trim().ifBlank { "J" }.take(60)
     }

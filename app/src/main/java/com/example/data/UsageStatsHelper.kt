@@ -88,12 +88,32 @@ object UsageStatsHelper {
         }
     }
 
+    private val excludedSystemSubstrings = listOf(
+        "launcher",
+        "recents",
+        "inputmethod",
+        "honeyboard",
+        "gboard",
+        "swiftkey",
+        "permissioncontroller",
+        "packageinstaller",
+        "systemui",
+        "setupwizard"
+    )
+
+    private fun isExcludedSystemPackage(pkg: String): Boolean {
+        val lower = pkg.lowercase(Locale.US)
+        if (lower == "android" || lower == "com.android.settings.intelligence") return true
+        return excludedSystemSubstrings.any { it in lower }
+    }
+
     /**
      * Screen-state-aware foreground timer pairing:
+     * - Looks back 4 hours before midnight to know if the screen was ACTUALLY on or asleep at 00:00
+     *   (defaults screenOn = false when unknown so sleeping hours NEVER inflate totals!)
      * - Tracks the single active foreground package at a time (closing previous on switch!)
      * - Immediately closes active usage on SCREEN_NON_INTERACTIVE, KEYGUARD_SHOWN, or DEVICE_SHUTDOWN
-     *   so locked/sleeping phone hours NEVER inflate screen time!
-     * - Reuses the exact same calculation for Today, past days, and weekly chart bars.
+     * - Supports both API 29+ ACTIVITY_RESUMED/PAUSED and legacy MOVE_TO_FOREGROUND/BACKGROUND
      */
     private fun queryAccurateForegroundMsMap(
         usm: UsageStatsManager,
@@ -104,21 +124,48 @@ object UsageStatsHelper {
         val totals = linkedMapOf<String, Long>()
         var currentPkg: String? = null
         var currentStartMs = 0L
-        var screenOn = true
+        var screenOn = false // Safe default: phone is asleep at 00:00 unless proven interactive
 
-        // Query a tiny look-back window before midnight so we know if screen was already on/off
-        val events = runCatching { usm.queryEvents(startTime, endTime) }.getOrNull()
+        // 4-hour lookback strictly to seed initial screenOn/keyguard state before startTime
+        val lookbackStart = (startTime - 4 * 3_600_000L).coerceAtLeast(0L)
+        val events = runCatching { usm.queryEvents(lookbackStart, endTime) }.getOrNull()
         if (events != null) {
             val ev = UsageEvents.Event()
             while (events.hasNextEvent()) {
                 events.getNextEvent(ev)
-                val ts = ev.timeStamp.coerceIn(startTime, endTime)
+                val rawTs = ev.timeStamp
+                val inWindow = rawTs >= startTime
+                val ts = rawTs.coerceIn(startTime, endTime)
+
+                if (!inWindow) {
+                    // Only track screen/lock state before midnight (never carry foreground duration over midnight blindly)
+                    when (ev.eventType) {
+                        UsageEvents.Event.SCREEN_NON_INTERACTIVE,
+                        UsageEvents.Event.KEYGUARD_SHOWN,
+                        UsageEvents.Event.DEVICE_SHUTDOWN -> {
+                            screenOn = false
+                            currentPkg = null
+                        }
+                        UsageEvents.Event.SCREEN_INTERACTIVE,
+                        UsageEvents.Event.KEYGUARD_HIDDEN -> {
+                            screenOn = true
+                        }
+                        UsageEvents.Event.ACTIVITY_RESUMED -> {
+                            if (screenOn) {
+                                currentPkg = ev.packageName
+                                currentStartMs = startTime
+                            }
+                        }
+                    }
+                    continue
+                }
+
                 when (ev.eventType) {
                     UsageEvents.Event.SCREEN_NON_INTERACTIVE,
                     UsageEvents.Event.KEYGUARD_SHOWN,
                     UsageEvents.Event.DEVICE_SHUTDOWN -> {
                         if (currentPkg != null && currentStartMs > 0L && ts > currentStartMs) {
-                            val delta = (ts - currentStartMs).coerceAtMost(3 * 3_600_000L)
+                            val delta = (ts - currentStartMs).coerceAtMost(2 * 3_600_000L)
                             totals[currentPkg!!] = (totals[currentPkg!!] ?: 0L) + delta
                         }
                         currentPkg = null
@@ -131,21 +178,30 @@ object UsageStatsHelper {
                     }
                     UsageEvents.Event.ACTIVITY_RESUMED -> {
                         val pkg = ev.packageName ?: continue
-                        // Close previous foreground app cleanly before switching
-                        if (currentPkg != null && currentStartMs > 0L && ts > currentStartMs) {
-                            val delta = (ts - currentStartMs).coerceAtMost(3 * 3_600_000L)
+                        // Always close previous app when ANY activity resumes (including launcher/recents)
+                        if (currentPkg != null && currentPkg != pkg && currentStartMs > 0L && ts > currentStartMs) {
+                            val delta = (ts - currentStartMs).coerceAtMost(2 * 3_600_000L)
                             totals[currentPkg!!] = (totals[currentPkg!!] ?: 0L) + delta
+                            currentPkg = null
+                            currentStartMs = 0L
                         }
-                        if (screenOn) {
+                        if (screenOn && currentPkg == null) {
                             currentPkg = pkg
                             currentStartMs = ts
+                        } else if (!screenOn) {
+                            // Some OEM ROMs emit ACTIVITY_RESUMED right as user unlocks without SCREEN_INTERACTIVE
+                            if (!isExcludedSystemPackage(pkg)) {
+                                screenOn = true
+                                currentPkg = pkg
+                                currentStartMs = ts
+                            }
                         }
                     }
                     UsageEvents.Event.ACTIVITY_PAUSED,
                     UsageEvents.Event.ACTIVITY_STOPPED -> {
                         val pkg = ev.packageName ?: continue
                         if (currentPkg == pkg && currentStartMs > 0L && ts > currentStartMs) {
-                            val delta = (ts - currentStartMs).coerceAtMost(3 * 3_600_000L)
+                            val delta = (ts - currentStartMs).coerceAtMost(2 * 3_600_000L)
                             totals[pkg] = (totals[pkg] ?: 0L) + delta
                             currentPkg = null
                             currentStartMs = 0L
@@ -156,7 +212,7 @@ object UsageStatsHelper {
 
             // Only count the currently open session up to "now" when inspecting Today & screen is on
             if (isToday && screenOn && currentPkg != null && currentStartMs > 0L && endTime > currentStartMs) {
-                val delta = (endTime - currentStartMs).coerceAtMost(2 * 3_600_000L)
+                val delta = (endTime - currentStartMs).coerceAtMost(90 * 60_000L)
                 totals[currentPkg!!] = (totals[currentPkg!!] ?: 0L) + delta
             }
         }
@@ -167,7 +223,6 @@ object UsageStatsHelper {
                 usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, startTime, endTime)
             }.getOrNull().orEmpty()
             stats.forEach { stat ->
-                // Guard against stale multi-day buckets outside requested range
                 if (stat.lastTimeUsed in startTime..endTime && stat.totalTimeInForeground > 0L) {
                     val capped = stat.totalTimeInForeground.coerceAtMost(endTime - startTime)
                     totals[stat.packageName] = (totals[stat.packageName] ?: 0L) + capped
@@ -256,10 +311,7 @@ object UsageStatsHelper {
 
         val rawMap = queryAccurateForegroundMsMap(usm, startTime, endTime, isToday = safeOffset == 0)
             .filter { (pkg, ms) ->
-                ms >= 15_000L &&
-                    !pkg.contains("launcher", ignoreCase = true) &&
-                    pkg != "com.android.systemui" &&
-                    pkg != "com.google.android.inputmethod.latin"
+                ms >= 15_000L && !isExcludedSystemPackage(pkg)
             }
 
         var distMs = 0L
@@ -303,10 +355,10 @@ object UsageStatsHelper {
             )
         }
 
-        // Convert exact summed ms to minutes cleanly (avoids rounding inflation!)
-        val distracting = (distMs / 60_000L).toInt()
-        val productive = (prodMs / 60_000L).toInt()
-        val others = (otherMs / 60_000L).toInt()
+        // Convert exact summed ms to rounded minutes (matches Android Digital Wellbeing!)
+        val distracting = ((distMs + 30_000L) / 60_000L).toInt()
+        val productive = ((prodMs + 30_000L) / 60_000L).toInt()
+        val others = ((otherMs + 30_000L) / 60_000L).toInt()
         val total = distracting + productive + others
 
         val bars = buildWeeklyBars(usm, pm, context.packageName, todayFocusMinutesFromDb)
@@ -391,9 +443,7 @@ object UsageStatsHelper {
                 val (s, e) = dayBounds(offset)
                 val dayMap = queryAccurateForegroundMsMap(usm, s, e, isToday = offset == 0)
                     .filter { (pkg, ms) ->
-                        ms >= 15_000L &&
-                            !pkg.contains("launcher", ignoreCase = true) &&
-                            pkg != "com.android.systemui"
+                        ms >= 15_000L && !isExcludedSystemPackage(pkg)
                     }
                 var dMs = 0L; var pMs = 0L; var oMs = 0L
                 dayMap.forEach { (pkg, ms) ->

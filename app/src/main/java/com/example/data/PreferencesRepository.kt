@@ -36,8 +36,26 @@ data class FocusPreferences(
     val currentStreakDays: Int = 0,
     val localModeSkipped: Boolean = false,
     val blockedKeywords: String = "shorts,reels,memes,prank,gaming",
-    val floatingBubbleEnabled: Boolean = true
-)
+    val floatingBubbleEnabled: Boolean = true,
+    val strictYoutubeStudyFilter: Boolean = true,
+    val accentTheme: String = "Lime", // "Lime", "Ocean", "Sunset", "Rose", "Violet"
+    val dockStyle: String = "SPLIT", // "SPLIT", "ROUND", "PILL", "GLASS", "SQUARE"
+    val bubbleStyle: String = "PILL", // "PILL", "ROUND", "COMPACT", "SQUARE"
+    val hapticsEnabled: Boolean = true,
+    val userWeightKg: Int = 60,
+    val userHeightCm: Int = 170,
+    val waterUnitMode: String = "GLASS", // "GLASS" (250ml) or "BOTTLE" (1000ml)
+    val waterTodayDateKey: String = "",
+    val waterConsumedMl: Int = 0,
+    val customGeminiApiKey: String = "",
+    val aiProviderMode: String = "AUTO" // "AUTO", "FIREBASE", "PERSONAL_KEY"
+) {
+    fun recommendedWaterMl(): Int {
+        val raw = userWeightKg.coerceIn(30, 160) * 33 + ((userHeightCm.coerceIn(120, 220) - 150).coerceAtLeast(0)) * 5
+        val clamped = raw.coerceIn(1500, 4500)
+        return ((clamped + 125) / 250) * 250
+    }
+}
 
 class PreferencesRepository(private val context: Context) {
     private object Keys {
@@ -64,6 +82,18 @@ class PreferencesRepository(private val context: Context) {
         val LOCAL_MODE_SKIPPED = booleanPreferencesKey("local_mode_skipped")
         val BLOCKED_KEYWORDS = stringPreferencesKey("blocked_keywords")
         val FLOATING_BUBBLE_ENABLED = booleanPreferencesKey("floating_bubble_enabled")
+        val STRICT_YT_FILTER = booleanPreferencesKey("strict_yt_filter")
+        val ACCENT_THEME = stringPreferencesKey("accent_theme")
+        val DOCK_STYLE = stringPreferencesKey("dock_style")
+        val BUBBLE_STYLE = stringPreferencesKey("bubble_style")
+        val HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
+        val USER_WEIGHT_KG = intPreferencesKey("user_weight_kg")
+        val USER_HEIGHT_CM = intPreferencesKey("user_height_cm")
+        val WATER_UNIT_MODE = stringPreferencesKey("water_unit_mode")
+        val WATER_DATE_KEY = stringPreferencesKey("water_date_key")
+        val WATER_CONSUMED_ML = intPreferencesKey("water_consumed_ml")
+        val CUSTOM_GEMINI_API_KEY = stringPreferencesKey("custom_gemini_api_key")
+        val AI_PROVIDER_MODE = stringPreferencesKey("ai_provider_mode")
     }
 
     val preferencesFlow: Flow<FocusPreferences> = context.dataStore.data.map { prefs ->
@@ -90,7 +120,19 @@ class PreferencesRepository(private val context: Context) {
             currentStreakDays = prefs[Keys.CURRENT_STREAK_DAYS] ?: 0,
             localModeSkipped = prefs[Keys.LOCAL_MODE_SKIPPED] ?: false,
             blockedKeywords = prefs[Keys.BLOCKED_KEYWORDS] ?: "shorts,reels,memes,prank,gaming",
-            floatingBubbleEnabled = prefs[Keys.FLOATING_BUBBLE_ENABLED] ?: true
+            floatingBubbleEnabled = prefs[Keys.FLOATING_BUBBLE_ENABLED] ?: true,
+            strictYoutubeStudyFilter = prefs[Keys.STRICT_YT_FILTER] ?: true,
+            accentTheme = prefs[Keys.ACCENT_THEME] ?: "Lime",
+            dockStyle = prefs[Keys.DOCK_STYLE] ?: "SPLIT",
+            bubbleStyle = prefs[Keys.BUBBLE_STYLE] ?: "PILL",
+            hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true,
+            userWeightKg = prefs[Keys.USER_WEIGHT_KG] ?: 60,
+            userHeightCm = prefs[Keys.USER_HEIGHT_CM] ?: 170,
+            waterUnitMode = prefs[Keys.WATER_UNIT_MODE] ?: "GLASS",
+            waterTodayDateKey = prefs[Keys.WATER_DATE_KEY] ?: "",
+            waterConsumedMl = prefs[Keys.WATER_CONSUMED_ML] ?: 0,
+            customGeminiApiKey = prefs[Keys.CUSTOM_GEMINI_API_KEY] ?: "",
+            aiProviderMode = prefs[Keys.AI_PROVIDER_MODE] ?: "AUTO"
         )
     }
 
@@ -134,7 +176,55 @@ class PreferencesRepository(private val context: Context) {
                 "blockKeywords" -> prefs[Keys.BLOCK_KEYWORDS] = value
                 "focusLock" -> prefs[Keys.FOCUS_LOCK] = value
                 "floatingBubbleEnabled" -> prefs[Keys.FLOATING_BUBBLE_ENABLED] = value
+                "strictYoutubeStudyFilter" -> prefs[Keys.STRICT_YT_FILTER] = value
+                "hapticsEnabled" -> prefs[Keys.HAPTICS_ENABLED] = value
             }
+        }
+    }
+
+    suspend fun setAccentTheme(theme: String) {
+        context.dataStore.edit { it[Keys.ACCENT_THEME] = theme }
+    }
+
+    suspend fun setDockStyle(style: String) {
+        context.dataStore.edit { it[Keys.DOCK_STYLE] = style }
+    }
+
+    suspend fun setBubbleStyle(style: String) {
+        context.dataStore.edit { it[Keys.BUBBLE_STYLE] = style }
+    }
+
+    suspend fun setWaterBodyMetrics(weightKg: Int, heightCm: Int) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.USER_WEIGHT_KG] = weightKg.coerceIn(30, 160)
+            prefs[Keys.USER_HEIGHT_CM] = heightCm.coerceIn(120, 220)
+        }
+    }
+
+    suspend fun setWaterUnitMode(mode: String) {
+        context.dataStore.edit { it[Keys.WATER_UNIT_MODE] = mode }
+    }
+
+    suspend fun setWaterConsumedMl(dateKey: String, ml: Int) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.WATER_DATE_KEY] = dateKey
+            prefs[Keys.WATER_CONSUMED_ML] = ml.coerceIn(0, 6000)
+        }
+    }
+
+    suspend fun setCustomGeminiApiKey(apiKey: String) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.CUSTOM_GEMINI_API_KEY] = apiKey.trim()
+        }
+    }
+
+    suspend fun setAiProviderMode(mode: String) {
+        val safeMode = when (mode) {
+            "FIREBASE", "PERSONAL_KEY" -> mode
+            else -> "AUTO"
+        }
+        context.dataStore.edit { prefs ->
+            prefs[Keys.AI_PROVIDER_MODE] = safeMode
         }
     }
 

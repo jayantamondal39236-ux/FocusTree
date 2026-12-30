@@ -15,6 +15,8 @@ import com.example.data.AppDatabase
 import com.example.data.BlockedAppEntity
 import com.example.data.ChatMessageEntity
 import com.example.data.CloudSyncRepository
+import com.example.data.DailyHabitEntity
+import com.example.data.DiaryEntryEntity
 import com.example.data.FocusGroupEntity
 import com.example.data.FocusPreferences
 import com.example.data.FocusRepository
@@ -22,10 +24,12 @@ import com.example.data.FocusSessionEntity
 import com.example.data.PreferencesRepository
 import com.example.data.ScheduleEntity
 import com.example.data.SproutOfflineGuide
+import com.example.data.StickyNoteEntity
 import com.example.data.StreakDayEntity
 import com.example.data.UsageStatsHelper
 import com.example.data.UsageSummaryData
 import com.example.firebase.isFirebaseInitialized
+import kotlinx.coroutines.flow.map
 import com.example.timer.FocusTimerService
 import com.example.timer.FocusTimerStateHolder
 import com.google.firebase.auth.FirebaseUser
@@ -69,7 +73,12 @@ data class TimerUiState(
     val totalSessionSeconds: Int = 25 * 60,
     val breakRemainingSeconds: Int = 5 * 60,
     val showSessionCompletedCelebration: Boolean = false,
-    val lastCompletedMinutes: Int = 0
+    val showSaveDiaryPrompt: Boolean = false,
+    val lastCompletedMinutes: Int = 0,
+    val lastCompletedSeconds: Int = 0,
+    val lastSessionCompletedNaturally: Boolean = false,
+    val lastStreakBeforeSession: Int = 0,
+    val lastSessionSavedTag: String = ""
 )
 
 sealed interface AiCoachUiState {
@@ -172,6 +181,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         initialValue = emptyList()
     )
 
+    val diaryEntries: StateFlow<List<DiaryEntryEntity>> = repository.diaryEntries.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
+    val dailyHabits: StateFlow<List<DailyHabitEntity>> = repository.dailyHabits.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
+    val stickyNotes: StateFlow<List<StickyNoteEntity>> = repository.stickyNotes.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
+    val totalFocusSeconds: StateFlow<Int> = repository.totalFocusSecondsFlow
+        .map { sessions -> sessions.sumOf { it.durationSeconds } }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = 0
+        )
+
     val timerState: StateFlow<TimerUiState> = FocusTimerStateHolder.timerState
 
     private val _aiState = MutableStateFlow<AiCoachUiState>(AiCoachUiState.Idle)
@@ -224,12 +259,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     } else {
                         ambientEngine.stop()
                     }
-                    if (timer.showSessionCompletedCelebration && !lastCelebratedCompletion) {
+                    if ((timer.showSessionCompletedCelebration || timer.showSaveDiaryPrompt) && !lastCelebratedCompletion) {
                         lastCelebratedCompletion = true
                         todayDateKey.value = repository.todayKey()
                         recheckStrictStreak()
                         refreshUsageStats(todayFocusSeconds.value / 60, selectedUsageDayOffset.value)
-                    } else if (!timer.showSessionCompletedCelebration) {
+                        if (timer.lastCompletedSeconds >= 1 && syncedUserId != null) {
+                            val mins = timer.lastCompletedSeconds / 60
+                            val updatedDayMins = (todayFocusSeconds.value + timer.lastCompletedSeconds) / 60
+                            val nextTotal = totalFocusSeconds.value + timer.lastCompletedSeconds
+                            val curStreak = preferences.value.currentStreakDays
+                            val best = maxOf(preferences.value.bestStreakDays, curStreak)
+                            syncSessionIfSignedIn(
+                                durationSeconds = timer.lastCompletedSeconds,
+                                mode = timer.mode.label,
+                                tag = timer.lastSessionSavedTag.ifBlank { timer.tag },
+                                ultraFocus = timer.ultraFocusEnabled,
+                                dayMinutes = maxOf(updatedDayMins, mins),
+                                totalSeconds = nextTotal,
+                                currentStreak = curStreak,
+                                bestStreak = best
+                            )
+                        }
+                    } else if (!timer.showSessionCompletedCelebration && !timer.showSaveDiaryPrompt) {
                         lastCelebratedCompletion = false
                     }
                 }
@@ -267,6 +319,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     limitEnabledPackages = limitMap,
                     blockYoutubeShorts = prefs.blockYoutubeShorts,
                     youtubeStudyMode = prefs.youtubeStudyMode,
+                    strictYoutubeStudyFilter = prefs.strictYoutubeStudyFilter,
                     blockIgReels = prefs.blockIgReels,
                     blockFbReels = prefs.blockFbReels,
                     blockWebsites = prefs.blockWebsites,
@@ -277,7 +330,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     focusLock = prefs.focusLock,
                     strictMode = prefs.strictMode,
                     defaultLauncherPackage = launcherPkg,
-                    scheduleWindows = windows
+                    scheduleWindows = windows,
+                    bubbleStyle = prefs.bubbleStyle,
+                    accentTheme = prefs.accentTheme
                 )
             }.collect { config ->
                 BlockerStateStore.saveConfig(getApplication(), config)
@@ -289,6 +344,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val currentKey = repository.todayKey()
         if (todayDateKey.value != currentKey) {
             todayDateKey.value = currentKey
+            viewModelScope.launch { repository.resetHabitsIfNewDay() }
         }
         recheckStrictStreak()
         refreshUsageStats(todayFocusSeconds.value / 60, selectedUsageDayOffset.value)
@@ -324,34 +380,73 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         profileSyncJob?.cancel()
         viewModelScope.launch {
             _cloudSyncState.value = CloudSyncState.Syncing
-            val fallbackName = user.displayName?.takeIf { it.isNotBlank() }
-                ?: preferences.value.userName
+            val localPrefs = preferences.value
+            val localName = localPrefs.userName.trim()
+            val fallbackName = when {
+                localName.isNotBlank() && localName != "J" -> localName
+                !user.displayName.isNullOrBlank() -> user.displayName!!
+                else -> "J"
+            }
             val result = syncRepo.pullOrCreateProfile(
                 fallbackDisplayName = fallbackName,
-                fallbackDailyGoalMinutes = preferences.value.dailyGoalMinutes,
-                fallbackOnboardingCompleted = preferences.value.onboardingCompleted
+                fallbackDailyGoalMinutes = localPrefs.dailyGoalMinutes,
+                fallbackOnboardingCompleted = localPrefs.onboardingCompleted
             )
             result.fold(
                 onSuccess = { snapshot ->
-                    val recomputedStreak = repository.replaceWithCloudBackup(
-                        sessions = snapshot.sessions,
-                        streakDays = snapshot.streakDays
+                    val merge = repository.mergeWithCloudBackup(
+                        cloudSessions = snapshot.sessions,
+                        cloudStreakDays = snapshot.streakDays
                     )
-                    val best = maxOf(snapshot.profile.bestStreakDays, recomputedStreak)
+                    val best = maxOf(
+                        snapshot.profile.bestStreakDays,
+                        localPrefs.bestStreakDays,
+                        merge.recomputedStreak
+                    )
+                    val mergedDisplayName = when {
+                        snapshot.profile.displayName.isNotBlank() && snapshot.profile.displayName != "J" -> snapshot.profile.displayName
+                        localName.isNotBlank() && localName != "J" -> localName
+                        !user.displayName.isNullOrBlank() -> user.displayName!!
+                        else -> "J"
+                    }
+                    val cloudIsEmpty = snapshot.sessions.isEmpty() && snapshot.profile.totalFocusSeconds == 0
+                    val mergedGoal = if (cloudIsEmpty) localPrefs.dailyGoalMinutes else snapshot.profile.dailyGoalMinutes
+                    val mergedOnboarding = snapshot.profile.onboardingCompleted || localPrefs.onboardingCompleted
+
                     prefsRepo.applyCloudProfile(
-                        displayName = snapshot.profile.displayName.ifBlank { fallbackName },
-                        dailyGoalMinutes = snapshot.profile.dailyGoalMinutes,
-                        currentStreak = recomputedStreak,
+                        displayName = mergedDisplayName,
+                        dailyGoalMinutes = mergedGoal,
+                        currentStreak = merge.recomputedStreak,
                         bestStreak = best,
-                        onboardingCompleted = snapshot.profile.onboardingCompleted
+                        onboardingCompleted = mergedOnboarding
                     )
-                    // If user missed a day since last backup, persist the reset streak (0) to Firestore immediately
-                    if (recomputedStreak != snapshot.profile.currentStreakDays || best != snapshot.profile.bestStreakDays) {
-                        syncRepo.updateProfileFields(
-                            currentStreakDays = recomputedStreak,
-                            bestStreakDays = best
+
+                    val needsDataUpload = merge.localOnlySessions.isNotEmpty() ||
+                        merge.mergedTotalSeconds != snapshot.profile.totalFocusSeconds ||
+                        merge.recomputedStreak != snapshot.profile.currentStreakDays ||
+                        best != snapshot.profile.bestStreakDays
+                    if (needsDataUpload) {
+                        syncRepo.uploadMergedLocalData(
+                            localOnlySessions = merge.localOnlySessions,
+                            mergedStreakDays = merge.mergedStreakDays,
+                            newTotalFocusSeconds = merge.mergedTotalSeconds,
+                            currentStreakDays = merge.recomputedStreak,
+                            bestStreakDays = best,
+                            lastFocusDateKey = merge.latestDateKey.ifBlank { snapshot.profile.lastFocusDateKey }
                         )
                     }
+
+                    if (mergedDisplayName != snapshot.profile.displayName ||
+                        mergedGoal != snapshot.profile.dailyGoalMinutes ||
+                        mergedOnboarding != snapshot.profile.onboardingCompleted
+                    ) {
+                        syncRepo.updateProfileFields(
+                            displayName = mergedDisplayName,
+                            dailyGoalMinutes = mergedGoal,
+                            onboardingCompleted = mergedOnboarding
+                        )
+                    }
+
                     _cloudSyncState.value = CloudSyncState.Synced
                     startProfileObserver(user.uid)
                 },
@@ -438,7 +533,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun dismissStreakCelebration() {
         _showStreakAfterOnboarding.value = false
-        FocusTimerStateHolder.update { it.copy(showSessionCompletedCelebration = false) }
+        FocusTimerStateHolder.update {
+            it.copy(
+                showSessionCompletedCelebration = false,
+                showSaveDiaryPrompt = false
+            )
+        }
     }
 
     fun updateUserName(name: String) {
@@ -492,6 +592,105 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             prefsRepo.setBlockedKeywords(csv)
         }
+    }
+
+    // Customization Studio & Floating Bar styles
+    fun setAccentTheme(theme: String) {
+        viewModelScope.launch {
+            prefsRepo.setAccentTheme(theme)
+            FocusTimerService.sendAction(getApplication(), FocusTimerService.ACTION_SYNC_OVERLAY)
+        }
+    }
+
+    fun setDockStyle(style: String) {
+        viewModelScope.launch { prefsRepo.setDockStyle(style) }
+    }
+
+    fun setBubbleStyle(style: String) {
+        viewModelScope.launch {
+            prefsRepo.setBubbleStyle(style)
+            FocusTimerService.sendAction(getApplication(), FocusTimerService.ACTION_SYNC_OVERLAY)
+        }
+    }
+
+    // Water Tracker & Calculator
+    fun todayWaterConsumedMl(prefs: FocusPreferences): Int {
+        return if (prefs.waterTodayDateKey == repository.todayKey()) prefs.waterConsumedMl else 0
+    }
+
+    fun setWaterConsumedMl(ml: Int) {
+        viewModelScope.launch {
+            prefsRepo.setWaterConsumedMl(repository.todayKey(), ml)
+        }
+    }
+
+    fun setWaterUnitMode(mode: String) {
+        viewModelScope.launch { prefsRepo.setWaterUnitMode(mode) }
+    }
+
+    fun updateWaterBodyMetrics(weightKg: Int, heightCm: Int) {
+        viewModelScope.launch { prefsRepo.setWaterBodyMetrics(weightKg, heightCm) }
+    }
+
+    // Daily Habits
+    fun toggleHabit(habit: DailyHabitEntity) {
+        viewModelScope.launch { repository.toggleHabit(habit) }
+    }
+
+    fun addHabit(title: String) {
+        viewModelScope.launch { repository.addHabit(title) }
+    }
+
+    fun deleteHabit(id: Long) {
+        viewModelScope.launch { repository.deleteHabit(id) }
+    }
+
+    // Personal Focus Diary
+    fun saveDiaryEntry(
+        title: String,
+        note: String,
+        photoUri: String,
+        stamp: String,
+        mood: String,
+        focusMinutes: Int,
+        focusSeconds: Int,
+        streakDayAtSave: Int,
+        isPinned: Boolean
+    ) {
+        viewModelScope.launch {
+            repository.saveDiaryEntry(
+                title = title,
+                note = note,
+                photoUri = photoUri,
+                stamp = stamp,
+                mood = mood,
+                focusMinutes = focusMinutes,
+                focusSeconds = focusSeconds,
+                streakDayAtSave = streakDayAtSave,
+                isPinned = isPinned
+            )
+        }
+    }
+
+    fun toggleDiaryPin(entry: DiaryEntryEntity) {
+        viewModelScope.launch { repository.toggleDiaryPin(entry) }
+    }
+
+    fun deleteDiaryEntry(id: Long) {
+        viewModelScope.launch { repository.deleteDiaryEntry(id) }
+    }
+
+    // Sticky Notes
+    fun addStickyNote(text: String, colorKey: String = "yellow") {
+        viewModelScope.launch { repository.addStickyNote(text, colorKey) }
+    }
+
+    fun toggleStickyPin(note: StickyNoteEntity) {
+        viewModelScope.launch { repository.toggleStickyPin(note) }
+    }
+
+    fun deleteStickyNote(id: Long) {
+        viewModelScope.launch { repository.deleteStickyNote(id) }
     }
 
     fun toggleAppLimit(app: BlockedAppEntity) {
@@ -640,7 +839,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    // Sprout AI Study Coach
+    // Hydrogen AI Study Coach (supports Firebase AI Logic + local Personal API Key + Offline Guide)
+    fun setCustomGeminiApiKey(apiKey: String) {
+        viewModelScope.launch {
+            prefsRepo.setCustomGeminiApiKey(apiKey.trim())
+            _aiState.value = AiCoachUiState.Idle
+        }
+    }
+
+    fun setAiProviderMode(mode: String) {
+        viewModelScope.launch {
+            prefsRepo.setAiProviderMode(mode)
+            _aiState.value = AiCoachUiState.Idle
+        }
+    }
+
     fun openAiSheet(initialPrompt: String? = null) {
         _aiSheetContextPrompt.value = initialPrompt
         _isAiSheetOpen.value = true
@@ -659,8 +872,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (trimmed.isEmpty()) return
         if (_aiState.value is AiCoachUiState.Loading || _aiState.value is AiCoachUiState.Streaming) return
 
-        // Use the built-in bilingual Offline Guide whenever Firebase/Gemini isn't configured in standalone APK builds
-        if (!isFirebaseInitialized(getApplication())) {
+        val prefs = preferences.value
+        val personalKey = prefs.customGeminiApiKey.trim()
+        val hasPersonalKey = personalKey.isNotEmpty()
+        val firebaseAvailable = isFirebaseInitialized(getApplication())
+        val mode = prefs.aiProviderMode
+
+        val usePersonalFirst = when (mode) {
+            "PERSONAL_KEY" -> hasPersonalKey
+            "FIREBASE" -> false
+            else -> !firebaseAvailable && hasPersonalKey
+        }
+        val canTryFirebase = when (mode) {
+            "PERSONAL_KEY" -> false
+            else -> firebaseAvailable
+        }
+
+        // Neither Firebase nor a personal key is available — respond immediately with Offline Guide.
+        if (!usePersonalFirst && !canTryFirebase) {
             viewModelScope.launch {
                 val historySnapshot = chatMessages.value
                 val lastMessage = historySnapshot.lastOrNull()
@@ -681,19 +910,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (lastMessage == null || lastMessage.role != "user" || lastMessage.text != trimmed) {
                 repository.saveChatMessage("user", trimmed)
             }
+            val cleanHistory = historySnapshot.filter { it.role != "model_offline" }
             _aiState.value = AiCoachUiState.Loading
+
             try {
-                val reply = aiCoach.streamReply(
-                    historyMessages = historySnapshot.filter { it.role != "model_offline" },
-                    userPrompt = trimmed
-                ) { partial ->
-                    _aiState.value = AiCoachUiState.Streaming(partial)
+                val reply = if (usePersonalFirst) {
+                    aiCoach.replyWithPersonalKey(
+                        apiKey = personalKey,
+                        historyMessages = cleanHistory,
+                        userPrompt = trimmed
+                    )
+                } else {
+                    aiCoach.streamReply(
+                        historyMessages = cleanHistory,
+                        userPrompt = trimmed
+                    ) { partial ->
+                        _aiState.value = AiCoachUiState.Streaming(partial)
+                    }
                 }
                 if (reply.isNotBlank()) {
                     repository.saveChatMessage("model", reply)
                     _aiState.value = AiCoachUiState.Idle
                 } else {
-                    _aiState.value = AiCoachUiState.Error("Sprout returned an empty reply. Please try again.")
+                    _aiState.value = AiCoachUiState.Error("Hydrogen returned an empty reply. Please try again.")
                 }
             } catch (e: TimeoutCancellationException) {
                 Log.e("MainViewModel", "AI Coach timed out", e)
@@ -701,14 +940,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e("MainViewModel", "AI Coach failed", e)
+                Log.e("MainViewModel", "Primary AI path failed", e)
+                // In AUTO mode, if Firebase failed (e.g., App Check on standalone APK) and user has a personal key, seamlessly try the personal key!
+                if (!usePersonalFirst && mode == "AUTO" && hasPersonalKey) {
+                    try {
+                        val fallbackReply = aiCoach.replyWithPersonalKey(
+                            apiKey = personalKey,
+                            historyMessages = cleanHistory,
+                            userPrompt = trimmed
+                        )
+                        if (fallbackReply.isNotBlank()) {
+                            repository.saveChatMessage("model", fallbackReply)
+                            _aiState.value = AiCoachUiState.Idle
+                            return@launch
+                        }
+                    } catch (personalErr: CancellationException) {
+                        throw personalErr
+                    } catch (personalErr: Exception) {
+                        Log.e("MainViewModel", "Personal key fallback failed", personalErr)
+                        _aiState.value = AiCoachUiState.Error(
+                            personalErr.localizedMessage?.ifBlank { null }
+                                ?: "Personal API key request failed. Check your key in AI Settings."
+                        )
+                        return@launch
+                    }
+                }
+
                 val msg = e.localizedMessage.orEmpty()
                 if (msg.contains("FirebaseApp", ignoreCase = true) || msg.contains("initializeApp", ignoreCase = true)) {
                     repository.saveChatMessage("model_offline", SproutOfflineGuide.reply(trimmed))
                     _aiState.value = AiCoachUiState.Idle
                 } else {
                     _aiState.value = AiCoachUiState.Error(
-                        msg.ifBlank { "Couldn't reach Sprout right now. Please try again." }
+                        msg.ifBlank { "Couldn't reach Hydrogen right now. Please try again." }
                     )
                 }
             }

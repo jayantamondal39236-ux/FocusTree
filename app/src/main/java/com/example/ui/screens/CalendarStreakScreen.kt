@@ -52,7 +52,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.FocusPreferences
 import com.example.data.StreakDayEntity
+import com.example.ui.components.AnimatedFlameIcon
+import com.example.ui.components.AnimatedRollingStreakCount
 import com.example.ui.components.formatMinutesCompact
+import com.example.ui.components.timeUntilMidnightLabel
 import com.example.ui.theme.FlameGold
 import com.example.ui.theme.FreezeBlue
 import com.example.ui.theme.LimeBright
@@ -237,29 +240,39 @@ fun CalendarStreakScreen(
             ) {
                 Column(modifier = Modifier.padding(20.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Filled.LocalFireDepartment,
-                            contentDescription = "Streak",
-                            tint = if (preferences.currentStreakDays > 0) FlameGold else TextMuted,
-                            modifier = Modifier.size(58.dp)
+                        AnimatedFlameIcon(
+                            isActive = preferences.currentStreakDays > 0,
+                            size = 64.dp,
+                            contentDescription = "Streak"
                         )
-                        Spacer(modifier = Modifier.width(14.dp))
+                        Spacer(modifier = Modifier.width(12.dp))
                         Column {
-                            Text(
-                                text = if (selectedMetric == "Streak") {
-                                    "${preferences.currentStreakDays} day streak"
-                                } else {
-                                    "${formatMinutesCompact(todayFocusSeconds / 60)} focused"
-                                },
-                                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-                                color = TextPrimary
-                            )
+                            if (selectedMetric == "Streak") {
+                                Row(verticalAlignment = Alignment.Bottom) {
+                                    AnimatedRollingStreakCount(
+                                        count = preferences.currentStreakDays,
+                                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = TextPrimary
+                                    )
+                                    Text(
+                                        text = " day streak",
+                                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = TextPrimary
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    text = "${formatMinutesCompact(todayFocusSeconds / 60)} focused",
+                                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = TextPrimary
+                                )
+                            }
                             Text(
                                 text = if (selectedMetric == "Streak") {
                                     if (preferences.currentStreakDays == 0) {
-                                        "Best ${preferences.bestStreakDays}d • Focus 1m today to start"
+                                        "Day 0 · Best ${preferences.bestStreakDays}d • Focus 1m today to start"
                                     } else {
-                                        "Best ${preferences.bestStreakDays} day • Resets if missed"
+                                        "Best ${preferences.bestStreakDays}d · Resets to 0 if missed"
                                     }
                                 } else {
                                     "Daily goal ${formatMinutesCompact(preferences.dailyGoalMinutes)}/day"
@@ -270,19 +283,18 @@ fun CalendarStreakScreen(
                         }
                     }
                     Spacer(modifier = Modifier.height(14.dp))
+                    val resetsIn = remember { timeUntilMidnightLabel() }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        repeat(preferences.streakFreezesLeft) {
-                            Icon(
-                                imageVector = Icons.Filled.WaterDrop,
-                                contentDescription = "Streak freeze",
-                                tint = FreezeBlue,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Filled.LocalFireDepartment,
+                            contentDescription = null,
+                            tint = FlameGold,
+                            modifier = Modifier.size(18.dp)
+                        )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "${preferences.streakFreezesLeft} of 2 this week • Resets Monday",
-                            style = MaterialTheme.typography.bodyMedium,
+                            text = "12 AM – 12 AM rule • 1m+ daily • Resets in $resetsIn",
+                            style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
                     }

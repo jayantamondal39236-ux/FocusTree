@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SmartDisplay
+import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -115,6 +116,7 @@ fun ActiveFocusScreen(
     onToggleSetting: (String, Boolean) -> Unit,
     onOpenAiCoach: (String?) -> Unit,
     onNavigateToBlocks: () -> Unit,
+    onOpenBreakGames: (() -> Unit)? = null,
     onEndSession: () -> Unit
 ) {
     var showFocusSettingsSheet by remember { mutableStateOf(false) }
@@ -224,7 +226,7 @@ fun ActiveFocusScreen(
                         Spacer(modifier = Modifier.width(12.dp))
                         Column {
                             Text(
-                                text = if (topPillPage == 0) "Ask Sprout AI" else "All Focus Features Free",
+                                text = if (topPillPage == 0) "Ask Hydrogen AI" else "All Focus Features Free",
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = TextPrimary
                             )
@@ -368,6 +370,24 @@ fun ActiveFocusScreen(
                             color = Color.White,
                             modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
                         )
+                    }
+                    if (timerState.isBreakMode && onOpenBreakGames != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = LimeBright.copy(alpha = 0.22f),
+                            border = BorderStroke(1.dp, LimeBright.copy(alpha = 0.55f)),
+                            modifier = Modifier.clickable(onClick = onOpenBreakGames)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Filled.SportsEsports, contentDescription = null, tint = LimeBright, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Mind Fresh Game", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = LimeBright)
+                            }
+                        }
                     }
                 }
             }

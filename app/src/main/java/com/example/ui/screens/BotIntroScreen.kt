@@ -235,13 +235,13 @@ fun BotIntroScreen(
 
                                 SproutAvatar(
                                     size = 136.dp,
-                                    contentDescription = "Sprout AI guide"
+                                    contentDescription = "Hydrogen AI guide"
                                 )
                             }
                             Spacer(modifier = Modifier.height(24.dp))
                             OutlinedButton(
                                 onClick = {
-                                    onAskSprout("Hi Sprout! Please give me a short, friendly welcome intro to FocusTree and explain how all its free features help me study better.")
+                                    onAskSprout("Hi Hydrogen! Please give me a short, friendly welcome intro to FocusTree and explain how all its free features help me study better.")
                                 },
                                 shape = RoundedCornerShape(24.dp),
                                 border = BorderStroke(1.dp, LimeBright.copy(alpha = 0.45f)),
@@ -255,7 +255,7 @@ fun BotIntroScreen(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "Ask Sprout AI to explain",
+                                    text = "Ask Hydrogen AI to explain",
                                     color = LimeBright,
                                     style = MaterialTheme.typography.labelLarge
                                 )
@@ -445,7 +445,7 @@ fun BotIntroScreen(
                             SproutAvatar(size = 76.dp)
                             Spacer(modifier = Modifier.height(16.dp))
                             Text(
-                                text = "What should Sprout call you?",
+                                text = "What should Hydrogen call you?",
                                 style = MaterialTheme.typography.headlineMedium,
                                 color = TextPrimary,
                                 textAlign = TextAlign.Center

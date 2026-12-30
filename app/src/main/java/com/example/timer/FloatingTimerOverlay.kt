@@ -17,9 +17,11 @@ import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.example.MainActivity
+import com.example.blocker.BlockerStateStore
 import com.example.ui.TimerMode
 import com.example.ui.TimerUiState
 import com.example.ui.components.formatTimerClock
+import com.example.ui.theme.accentPaletteFor
 import kotlin.math.abs
 
 /**
@@ -78,25 +80,81 @@ class FloatingTimerOverlay(
     }
 
     private fun bindState(state: TimerUiState) {
+        val cfg = BlockerStateStore.readConfig(context)
+        val palette = accentPaletteFor(cfg.accentTheme)
+        val accentColor = Color.parseColor(palette.hex)
+        val bgColor = Color.parseColor(palette.hexBg)
+        val strokeColor = Color.parseColor(palette.hexBorder)
+        val style = cfg.bubbleStyle.uppercase()
+
         val displaySeconds = when {
             state.isBreakMode -> state.breakRemainingSeconds
             state.mode == TimerMode.STOPWATCH -> state.elapsedSeconds
             else -> state.remainingSeconds
         }
-        timeText?.text = formatTimerClock(displaySeconds)
+        timeText?.text = if (style == "ROUND" && displaySeconds >= 3600) {
+            "${displaySeconds / 60}m"
+        } else {
+            formatTimerClock(displaySeconds)
+        }
+        timeText?.setTextSize(
+            TypedValue.COMPLEX_UNIT_SP,
+            when (style) {
+                "COMPACT" -> 12f
+                "ROUND" -> 13f
+                else -> 14f
+            }
+        )
+
+        rootView?.apply {
+            val isRoundBubble = style == "ROUND" && !isExpanded
+            background = GradientDrawable().apply {
+                shape = if (isRoundBubble) GradientDrawable.OVAL else GradientDrawable.RECTANGLE
+                if (!isRoundBubble) {
+                    cornerRadius = when (style) {
+                        "SQUARE" -> dp(10).toFloat()
+                        "COMPACT" -> dp(14).toFloat()
+                        else -> dp(24).toFloat()
+                    }
+                }
+                setColor(bgColor)
+                setStroke(dp(1), strokeColor)
+            }
+            if (isRoundBubble) {
+                val diameter = dp(66)
+                minimumWidth = diameter
+                minimumHeight = diameter
+                setPadding(dp(6), dp(6), dp(6), dp(6))
+            } else {
+                minimumWidth = 0
+                minimumHeight = 0
+                setPadding(
+                    if (style == "COMPACT") dp(9) else dp(12),
+                    if (style == "COMPACT") dp(5) else dp(8),
+                    if (style == "COMPACT") dp(9) else dp(12),
+                    if (style == "COMPACT") dp(5) else dp(8)
+                )
+            }
+        }
 
         val dotBg = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(
                 when {
                     state.isBreakMode -> Color.parseColor("#FFB74D")
-                    state.isRunning -> Color.parseColor("#9CFF57")
+                    state.isRunning -> accentColor
                     else -> Color.parseColor("#9EA89D")
                 }
             )
         }
         statusDot?.background = dotBg
+        statusDot?.visibility = if (style == "ROUND" && !isExpanded) View.GONE else View.VISIBLE
         pauseBtn?.text = if (state.isRunning) "Pause" else "Resume"
+        pauseBtn?.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(12).toFloat()
+            setColor(accentColor)
+        }
         breakBtn?.text = if (state.isBreakMode) "Focus" else "Break"
     }
 

@@ -25,6 +25,12 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -38,6 +44,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -78,6 +86,10 @@ fun AiCoachSheet(
     messages: List<ChatMessageEntity>,
     aiState: AiCoachUiState,
     isLiveAiAvailable: Boolean = true,
+    aiProviderMode: String = "AUTO",
+    savedPersonalKey: String = "",
+    onSavePersonalKey: (String) -> Unit = {},
+    onSelectAiProviderMode: (String) -> Unit = {},
     onDismiss: () -> Unit,
     onSendMessage: (String) -> Unit,
     onClearError: () -> Unit,
@@ -86,7 +98,17 @@ fun AiCoachSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var inputText by remember { mutableStateOf("") }
     var lastSentText by remember { mutableStateOf("") }
+    var showAiKeyDialog by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
+    val hasPersonalKey = savedPersonalKey.isNotBlank()
+    val activeModeLabel = when {
+        aiProviderMode == "PERSONAL_KEY" && hasPersonalKey -> "PERSONAL KEY"
+        aiProviderMode == "FIREBASE" && isLiveAiAvailable -> "FIREBASE AI"
+        isLiveAiAvailable && hasPersonalKey -> "AUTO (DUAL)"
+        isLiveAiAvailable -> "FIREBASE AI"
+        hasPersonalKey -> "PERSONAL KEY"
+        else -> "OFFLINE GUIDE"
+    }
 
     LaunchedEffect(messages.size, aiState) {
         val total = messages.size + if (aiState is AiCoachUiState.Streaming || aiState is AiCoachUiState.Loading) 1 else 0
@@ -120,23 +142,23 @@ fun AiCoachSheet(
                     Column {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = "Sprout AI Coach",
+                                text = "Hydrogen AI",
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                 color = TextPrimary
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Surface(shape = RoundedCornerShape(8.dp), color = ForestChipBg) {
                                 Text(
-                                    text = "FREE",
+                                    text = activeModeLabel,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = LimeBright,
+                                    color = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }
                         }
                         Text(
-                            text = if (isLiveAiAvailable) {
-                                "English • বাংলা • Live AI Study Coach"
+                            text = if (isLiveAiAvailable || hasPersonalKey) {
+                                "English • বাংলা • Online Study Coach"
                             } else {
                                 "English • বাংলা • Offline Study Guide"
                             },
@@ -146,6 +168,16 @@ fun AiCoachSheet(
                     }
                 }
                 Row {
+                    IconButton(
+                        onClick = { showAiKeyDialog = true },
+                        modifier = Modifier.testTag("ai_key_settings_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Key,
+                            contentDescription = "AI connection settings",
+                            tint = if (hasPersonalKey) MaterialTheme.colorScheme.primary else TextSecondary
+                        )
+                    }
                     if (messages.isNotEmpty()) {
                         IconButton(onClick = onClearChat) {
                             Icon(Icons.Filled.DeleteSweep, contentDescription = "Clear chat", tint = TextSecondary)
@@ -159,18 +191,19 @@ fun AiCoachSheet(
 
             HorizontalDivider(color = ObsidianBorder.copy(alpha = 0.6f))
 
-            if (!isLiveAiAvailable) {
+            if (!isLiveAiAvailable && !hasPersonalKey) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = ForestChipBg.copy(alpha = 0.65f),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 10.dp)
+                        .clickable { showAiKeyDialog = true }
                 ) {
                     Text(
-                        text = "Offline Guide active — add GOOGLE_SERVICES_JSON in GitHub Secrets for live AI.",
+                        text = "Offline Guide active — tap the Key icon above to add your own Gemini API key locally (or connect Firebase) for live online chat.",
                         style = MaterialTheme.typography.labelSmall,
-                        color = LimeBright.copy(alpha = 0.92f),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f),
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                     )
                 }
@@ -196,13 +229,13 @@ fun AiCoachSheet(
                             SproutAvatar(size = 86.dp)
                             Spacer(modifier = Modifier.height(14.dp))
                             Text(
-                                text = "Hi! I'm Sprout 🌱",
+                                text = "Hi! I'm Hydrogen ⚡",
                                 style = MaterialTheme.typography.headlineMedium,
                                 color = TextPrimary
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "Ask me anything in Bengali or English — how to use FocusTree, beat scrolling, or build your daily study plan.",
+                                text = "Ask me anything in Bengali or English — study plans, Diary prompts, beating Reels/Shorts, or quick exam prep.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = TextSecondary,
                                 modifier = Modifier.padding(horizontal = 16.dp)
@@ -228,12 +261,12 @@ fun AiCoachSheet(
                             SproutAvatar(size = 28.dp)
                             Spacer(modifier = Modifier.width(8.dp))
                             CircularProgressIndicator(
-                                color = LimeBright,
+                                color = MaterialTheme.colorScheme.primary,
                                 strokeWidth = 2.dp,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Sprout is thinking...", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                            Text("Hydrogen is thinking...", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                         }
                     }
                 }
@@ -311,7 +344,7 @@ fun AiCoachSheet(
                 OutlinedTextField(
                     value = inputText,
                     onValueChange = { inputText = it },
-                    placeholder = { Text("Ask Sprout anything...", color = TextSecondary) },
+                    placeholder = { Text("Ask Hydrogen anything...", color = TextSecondary) },
                     singleLine = true,
                     modifier = Modifier
                         .weight(1f)
@@ -352,6 +385,150 @@ fun AiCoachSheet(
             }
         }
     }
+
+    if (showAiKeyDialog) {
+        AiConnectionSettingsDialog(
+            isLiveFirebaseAvailable = isLiveAiAvailable,
+            aiProviderMode = aiProviderMode,
+            savedPersonalKey = savedPersonalKey,
+            onSelectMode = onSelectAiProviderMode,
+            onSaveKey = onSavePersonalKey,
+            onDismiss = { showAiKeyDialog = false }
+        )
+    }
+}
+
+@Composable
+fun AiConnectionSettingsDialog(
+    isLiveFirebaseAvailable: Boolean,
+    aiProviderMode: String,
+    savedPersonalKey: String,
+    onSelectMode: (String) -> Unit,
+    onSaveKey: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    var keyDraft by remember(savedPersonalKey) { mutableStateOf(savedPersonalKey) }
+    var showKeyText by remember { mutableStateOf(false) }
+    var selectedMode by remember(aiProviderMode) { mutableStateOf(aiProviderMode) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = ObsidianSurface,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Filled.Key, contentDescription = null, tint = accent)
+                Text("Hydrogen AI Connection", color = TextPrimary, fontWeight = FontWeight.Bold)
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "Keep both modes ready: Firebase AI Logic (built-in) and your own personal Gemini API key stored only on this phone.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+
+                Text("AI Mode", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(
+                        "AUTO" to "Auto",
+                        "FIREBASE" to "Firebase",
+                        "PERSONAL_KEY" to "My Key"
+                    ).forEach { (id, label) ->
+                        val active = selectedMode == id
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (active) accent else ObsidianSurfaceHigh,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(40.dp)
+                                .clickable { selectedMode = id }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = if (active) OnWhiteButton else TextPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = keyDraft,
+                    onValueChange = { keyDraft = it },
+                    label = { Text("Personal Gemini API key (optional)") },
+                    placeholder = { Text("Paste a fresh key here") },
+                    singleLine = true,
+                    visualTransformation = if (showKeyText) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showKeyText = !showKeyText }) {
+                            Icon(
+                                imageVector = if (showKeyText) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                contentDescription = if (showKeyText) "Hide key" else "Show key",
+                                tint = TextSecondary
+                            )
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("personal_api_key_input")
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = ObsidianSurfaceHigh,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = buildString {
+                            append(if (isLiveFirebaseAvailable) "• Firebase AI: Ready\n" else "• Firebase AI: Not configured in this APK\n")
+                            append("• Your key stays private in this phone's local storage — never sent to GitHub or baked into the APK.")
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+
+                if (savedPersonalKey.isNotBlank()) {
+                    TextButton(
+                        onClick = {
+                            keyDraft = ""
+                            onSaveKey("")
+                            if (selectedMode == "PERSONAL_KEY") selectedMode = "AUTO"
+                            onSelectMode(selectedMode)
+                        }
+                    ) {
+                        Text("Clear saved personal key", color = ErrorRed)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onSaveKey(keyDraft)
+                    onSelectMode(selectedMode)
+                    onDismiss()
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = OnWhiteButton),
+                modifier = Modifier.testTag("save_ai_connection_button")
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = TextSecondary)
+            }
+        }
+    )
 }
 
 @Composable

@@ -392,88 +392,155 @@ fun AppBrandBadge(
 }
 
 /**
- * Floating split dock matching the exact layout of PDF pages 7, 8, and 10:
- * Left rounded pill container with Focus / Schedule / Groups,
- * Right separate rounded pill container for Blocks.
+ * Customizable Floating Bottom Dock supporting 5 visual styles:
+ * SPLIT (classic dual pill), ROUND (circular floating buttons), PILL (unified capsule),
+ * GLASS (translucent frosted bar), and SQUARE (sleek rounded bento bar).
  */
 @Composable
 fun FloatingBottomDock(
     selectedTab: MainTab,
     onSelectTab: (MainTab) -> Unit,
+    dockStyle: String = "SPLIT",
     modifier: Modifier = Modifier
 ) {
-    Row(
+    val accent = MaterialTheme.colorScheme.primary
+    val accentContainer = MaterialTheme.colorScheme.primaryContainer
+    val normalized = dockStyle.uppercase(Locale.US)
+
+    if (normalized == "SPLIT") {
+        Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(66.dp),
+                shape = RoundedCornerShape(30.dp),
+                color = Color(0xEE141713),
+                border = androidx.compose.foundation.BorderStroke(1.dp, ObsidianBorder)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    DockTabItem("Focus", selectedTab == MainTab.FOCUS, Icons.Filled.Park, Icons.Outlined.Park, "nav_focus", accent, false, { onSelectTab(MainTab.FOCUS) }, Modifier.weight(1f))
+                    DockTabItem("Schedule", selectedTab == MainTab.SCHEDULE, Icons.Filled.CalendarMonth, Icons.Outlined.CalendarMonth, "nav_schedule", accent, false, { onSelectTab(MainTab.SCHEDULE) }, Modifier.weight(1f))
+                    DockTabItem("Groups", selectedTab == MainTab.GROUPS, Icons.Filled.Groups, Icons.Outlined.Groups, "nav_groups", accent, false, { onSelectTab(MainTab.GROUPS) }, Modifier.weight(1f))
+                }
+            }
+
+            Surface(
+                modifier = Modifier
+                    .width(86.dp)
+                    .height(66.dp),
+                shape = RoundedCornerShape(30.dp),
+                color = Color(0xEE141713),
+                border = androidx.compose.foundation.BorderStroke(
+                    1.dp,
+                    if (selectedTab == MainTab.BLOCKS) accent.copy(alpha = 0.5f) else ObsidianBorder
+                )
+            ) {
+                DockTabItem("Blocks", selectedTab == MainTab.BLOCKS, Icons.Filled.Block, Icons.Outlined.Block, "nav_blocks", accent, false, { onSelectTab(MainTab.BLOCKS) })
+            }
+        }
+        return
+    }
+
+    if (normalized == "ROUND") {
+        val items = listOf(
+            Triple(MainTab.FOCUS, Icons.Filled.Park to Icons.Outlined.Park, "Focus" to "nav_focus"),
+            Triple(MainTab.SCHEDULE, Icons.Filled.CalendarMonth to Icons.Outlined.CalendarMonth, "Schedule" to "nav_schedule"),
+            Triple(MainTab.GROUPS, Icons.Filled.Groups to Icons.Outlined.Groups, "Groups" to "nav_groups"),
+            Triple(MainTab.BLOCKS, Icons.Filled.Block to Icons.Outlined.Block, "Blocks" to "nav_blocks")
+        )
+        Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(horizontal = 24.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            items.forEach { (tab, icons, labelTag) ->
+                val isSelected = selectedTab == tab
+                Surface(
+                    modifier = Modifier
+                        .size(if (isSelected) 60.dp else 54.dp)
+                        .clickable { onSelectTab(tab) }
+                        .testTag(labelTag.second),
+                    shape = CircleShape,
+                    color = if (isSelected) accent else Color(0xEE161915),
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        if (isSelected) accent else ObsidianBorder
+                    ),
+                    shadowElevation = if (isSelected) 10.dp else 4.dp
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (isSelected) icons.first else icons.second,
+                            contentDescription = labelTag.first,
+                            tint = if (isSelected) Color(0xFF0B0D0A) else TextPrimary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    val shape = when (normalized) {
+        "SQUARE" -> RoundedCornerShape(14.dp)
+        "GLASS" -> RoundedCornerShape(28.dp)
+        else -> RoundedCornerShape(36.dp) // PILL
+    }
+    val bgColor = when (normalized) {
+        "GLASS" -> Color(0x991C221B)
+        "SQUARE" -> Color(0xF5111410)
+        else -> Color(0xEE151814)
+    }
+    val borderColor = when (normalized) {
+        "GLASS" -> Color.White.copy(alpha = 0.22f)
+        "SQUARE" -> accent.copy(alpha = 0.35f)
+        else -> ObsidianBorder
+    }
+
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.navigationBars)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = if (normalized == "SQUARE") 12.dp else 18.dp, vertical = 10.dp)
     ) {
         Surface(
             modifier = Modifier
-                .weight(1f)
+                .fillMaxWidth()
                 .height(66.dp),
-            shape = RoundedCornerShape(30.dp),
-            color = Color(0xEE141713),
-            border = androidx.compose.foundation.BorderStroke(1.dp, ObsidianBorder)
+            shape = shape,
+            color = bgColor,
+            border = androidx.compose.foundation.BorderStroke(1.dp, borderColor),
+            shadowElevation = 8.dp
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 6.dp),
+                    .padding(horizontal = 8.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                DockTabItem(
-                    label = "Focus",
-                    selected = selectedTab == MainTab.FOCUS,
-                    selectedIcon = Icons.Filled.Park,
-                    unselectedIcon = Icons.Outlined.Park,
-                    tag = "nav_focus",
-                    onClick = { onSelectTab(MainTab.FOCUS) },
-                    modifier = Modifier.weight(1f)
-                )
-                DockTabItem(
-                    label = "Schedule",
-                    selected = selectedTab == MainTab.SCHEDULE,
-                    selectedIcon = Icons.Filled.CalendarMonth,
-                    unselectedIcon = Icons.Outlined.CalendarMonth,
-                    tag = "nav_schedule",
-                    onClick = { onSelectTab(MainTab.SCHEDULE) },
-                    modifier = Modifier.weight(1f)
-                )
-                DockTabItem(
-                    label = "Groups",
-                    selected = selectedTab == MainTab.GROUPS,
-                    selectedIcon = Icons.Filled.Groups,
-                    unselectedIcon = Icons.Outlined.Groups,
-                    tag = "nav_groups",
-                    onClick = { onSelectTab(MainTab.GROUPS) },
-                    modifier = Modifier.weight(1f)
-                )
+                DockTabItem("Focus", selectedTab == MainTab.FOCUS, Icons.Filled.Park, Icons.Outlined.Park, "nav_focus", accent, normalized == "PILL", { onSelectTab(MainTab.FOCUS) }, Modifier.weight(1f), accentContainer)
+                DockTabItem("Schedule", selectedTab == MainTab.SCHEDULE, Icons.Filled.CalendarMonth, Icons.Outlined.CalendarMonth, "nav_schedule", accent, normalized == "PILL", { onSelectTab(MainTab.SCHEDULE) }, Modifier.weight(1f), accentContainer)
+                DockTabItem("Groups", selectedTab == MainTab.GROUPS, Icons.Filled.Groups, Icons.Outlined.Groups, "nav_groups", accent, normalized == "PILL", { onSelectTab(MainTab.GROUPS) }, Modifier.weight(1f), accentContainer)
+                DockTabItem("Blocks", selectedTab == MainTab.BLOCKS, Icons.Filled.Block, Icons.Outlined.Block, "nav_blocks", accent, normalized == "PILL", { onSelectTab(MainTab.BLOCKS) }, Modifier.weight(1f), accentContainer)
             }
-        }
-
-        Surface(
-            modifier = Modifier
-                .width(86.dp)
-                .height(66.dp),
-            shape = RoundedCornerShape(30.dp),
-            color = Color(0xEE141713),
-            border = androidx.compose.foundation.BorderStroke(
-                1.dp,
-                if (selectedTab == MainTab.BLOCKS) LimeBright.copy(alpha = 0.45f) else ObsidianBorder
-            )
-        ) {
-            DockTabItem(
-                label = "Blocks",
-                selected = selectedTab == MainTab.BLOCKS,
-                selectedIcon = Icons.Filled.Block,
-                unselectedIcon = Icons.Outlined.Block,
-                tag = "nav_blocks",
-                onClick = { onSelectTab(MainTab.BLOCKS) }
-            )
         }
     }
 }
@@ -485,14 +552,18 @@ private fun DockTabItem(
     selectedIcon: androidx.compose.ui.graphics.vector.ImageVector,
     unselectedIcon: androidx.compose.ui.graphics.vector.ImageVector,
     tag: String,
+    accent: Color,
+    pillHighlight: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    accentContainer: Color = Color.Transparent
 ) {
-    val tint = if (selected) LimeBright else TextPrimary.copy(alpha = 0.85f)
+    val tint = if (selected) accent else TextPrimary.copy(alpha = 0.85f)
     Column(
         modifier = modifier
             .height(54.dp)
             .clip(RoundedCornerShape(22.dp))
+            .background(if (selected && pillHighlight) accentContainer else Color.Transparent)
             .clickable(onClick = onClick)
             .testTag(tag),
         horizontalAlignment = Alignment.CenterHorizontally,

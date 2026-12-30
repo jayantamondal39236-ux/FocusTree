@@ -64,12 +64,26 @@ import androidx.compose.foundation.border
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Logout
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.StickyNote2
+import androidx.compose.foundation.horizontalScroll
+import com.example.data.DailyHabitEntity
 import com.example.data.FocusPreferences
 import com.example.data.ScheduleEntity
 import com.example.data.UsageSummaryData
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import com.example.ui.CloudSyncState
+import com.example.ui.components.AnimatedFlameIcon
+import com.example.ui.components.AnimatedRollingStreakCount
 import com.example.ui.components.SproutAvatar
+import com.example.ui.components.WaterNotebookSection
+import com.example.ui.theme.LocalAccentPalette
 import com.example.ui.components.computeStartsInLabel
 import com.example.ui.components.formatMinutesCompact
 import com.example.ui.components.formatTime12h
@@ -94,8 +108,13 @@ import com.example.ui.theme.TextSecondary
 fun HomeFocusScreen(
     preferences: FocusPreferences,
     todayFocusSeconds: Int,
+    totalFocusSeconds: Int = 0,
     usageSummary: UsageSummaryData,
     upcomingSchedule: ScheduleEntity?,
+    habits: List<DailyHabitEntity> = emptyList(),
+    stickyNotesCount: Int = 0,
+    diaryCount: Int = 0,
+    todayWaterConsumedMl: Int = 0,
     userEmail: String? = null,
     cloudSyncState: CloudSyncState = CloudSyncState.Idle,
     onOpenStartTimerSheet: () -> Unit,
@@ -103,15 +122,34 @@ fun HomeFocusScreen(
     onOpenUsageStats: () -> Unit,
     onOpenScheduleTab: () -> Unit,
     onOpenAiCoach: (String?) -> Unit,
+    onOpenCustomize: () -> Unit = {},
+    onOpenDiary: () -> Unit = {},
+    onOpenGames: () -> Unit = {},
+    onOpenStickyNotes: () -> Unit = {},
+    onSetWaterConsumedMl: (Int) -> Unit = {},
+    onSetWaterUnitMode: (String) -> Unit = {},
+    onUpdateBodyMetrics: (Int, Int) -> Unit = { _, _ -> },
+    onToggleHabit: (DailyHabitEntity) -> Unit = {},
+    onAddHabit: (String) -> Unit = {},
+    onDeleteHabit: (Long) -> Unit = {},
     onUpdateUserName: (String) -> Unit,
     onUpdateDailyGoal: (Int) -> Unit,
     onReplayOnboarding: () -> Unit,
     onSignOut: () -> Unit = {},
     onSignInRequest: (() -> Unit)? = null
 ) {
+    val accentPalette = LocalAccentPalette.current
+    val accent = MaterialTheme.colorScheme.primary
     val todayFocusMinutes = (todayFocusSeconds / 60).coerceAtLeast(0)
     val goalMinutes = preferences.dailyGoalMinutes.coerceAtLeast(30)
-    val progress = (todayFocusMinutes.toFloat() / goalMinutes.toFloat()).coerceIn(0f, 1f)
+    val progressTarget = (todayFocusMinutes.toFloat() / goalMinutes.toFloat()).coerceIn(0f, 1f)
+    val progress by animateFloatAsState(
+        targetValue = progressTarget,
+        animationSpec = tween(durationMillis = 950, easing = FastOutSlowInEasing),
+        label = "goal_ring_progress"
+    )
+    val totalMinutesAllTime = (totalFocusSeconds / 60).coerceAtLeast(0)
+    val focusLevel = (totalMinutesAllTime / 60) + 1
     val userInitial = preferences.userName.trim()
         .firstOrNull { it.isLetterOrDigit() }
         ?.uppercaseChar()
@@ -124,11 +162,11 @@ fun HomeFocusScreen(
             .fillMaxSize()
             .background(ObsidianBg)
     ) {
-        // Subtle olive-green top ambient glow matching PDF Page 7
+        // Subtle dynamic top ambient glow reflecting selected accent theme
         Canvas(modifier = Modifier.fillMaxSize()) {
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(Color(0xFF283A12).copy(alpha = 0.7f), Color.Transparent),
+                    colors = listOf(accentPalette.glow.copy(alpha = 0.78f), Color.Transparent),
                     center = Offset(size.width * 0.5f, size.height * 0.16f),
                     radius = size.width * 0.9f
                 ),
@@ -201,42 +239,82 @@ fun HomeFocusScreen(
                             .testTag("streak_pill_button")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.LocalFireDepartment,
-                                contentDescription = "Streak",
-                                tint = FlameGold,
-                                modifier = Modifier.size(20.dp)
+                            AnimatedFlameIcon(
+                                isActive = preferences.currentStreakDays > 0,
+                                size = 24.dp,
+                                contentDescription = "Streak"
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "${preferences.currentStreakDays}",
+                            Spacer(modifier = Modifier.width(5.dp))
+                            AnimatedRollingStreakCount(
+                                count = preferences.currentStreakDays,
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                 color = TextPrimary
                             )
                         }
                     }
+
+                    // Focus Level XP pill computed honestly from total saved Room focus seconds
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = accentPalette.container,
+                        modifier = Modifier
+                            .height(40.dp)
+                            .clickable(onClick = onOpenStreakCalendar)
+                            .testTag("focus_level_pill")
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
+                            Text(
+                                text = "Lv.$focusLevel",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                color = accent
+                            )
+                        }
+                    }
                 }
 
-                // Clean botanical lime Sprout AI Coach quick button (replaces golden PRO-like icon)
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(ForestChipBg)
-                        .border(1.dp, LimeBright.copy(alpha = 0.45f), CircleShape)
-                        .clickable { onOpenAiCoach(null) }
-                        .testTag("top_ai_coach_button"),
-                    contentAlignment = Alignment.Center
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.AutoAwesome,
-                        contentDescription = "Open Sprout AI Coach",
-                        tint = LimeBright,
-                        modifier = Modifier.size(22.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(ObsidianSurface)
+                            .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape)
+                            .clickable(onClick = onOpenCustomize)
+                            .testTag("top_customize_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Palette,
+                            contentDescription = "Customize FocusTree",
+                            tint = TextPrimary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
+                    // Clean dynamic Hydrogen AI Coach quick button
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(accentPalette.container)
+                            .border(1.dp, accent.copy(alpha = 0.45f), CircleShape)
+                            .clickable { onOpenAiCoach(null) }
+                            .testTag("top_ai_coach_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AutoAwesome,
+                            contentDescription = "Open Hydrogen AI Coach",
+                            tint = accent,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                 }
             }
 
@@ -269,7 +347,7 @@ fun HomeFocusScreen(
                     if (progress > 0f) {
                         drawArc(
                             brush = Brush.sweepGradient(
-                                colors = listOf(LimeAccent, LimeBright, FlameGold, LimeBright)
+                                colors = listOf(accentPalette.primarySoft, accent, FlameGold, accent)
                             ),
                             startAngle = -90f,
                             sweepAngle = 360f * progress,
@@ -295,7 +373,7 @@ fun HomeFocusScreen(
                         modifier = Modifier
                             .size(34.dp)
                             .clip(CircleShape)
-                            .background(LimeBright),
+                            .background(accent),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -327,12 +405,12 @@ fun HomeFocusScreen(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Replaces the PDF's PRO New Year offer banner with a 100% Free Sprout AI Coach banner!
+            // 100% Free Hydrogen AI banner (Gemini Hydrogen online + built-in offline guide)
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { onOpenAiCoach(null) }
-                    .testTag("sprout_ai_banner"),
+                    .testTag("hydrogen_ai_banner"),
                 shape = RoundedCornerShape(18.dp),
                 color = Color.Transparent
             ) {
@@ -341,7 +419,7 @@ fun HomeFocusScreen(
                         .fillMaxWidth()
                         .background(
                             Brush.horizontalGradient(
-                                colors = listOf(ColorTokens.ForestCardBg, Color(0xFF283A18), Color(0xFF203212))
+                                colors = listOf(ColorTokens.ForestCardBg, accentPalette.container, Color(0xFF18221A))
                             )
                         )
                         .padding(horizontal = 14.dp, vertical = 12.dp),
@@ -351,35 +429,106 @@ fun HomeFocusScreen(
                     Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Sprout AI Coach",
+                            text = "Hydrogen AI",
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                             color = TextPrimary
                         )
                         Text(
-                            text = "Study tips, plans & explanations • Always Free",
+                            text = "Gemini Hydrogen study coach • Always Free",
                             style = MaterialTheme.typography.bodySmall,
-                            color = LimeBright.copy(alpha = 0.9f),
+                            color = accent.copy(alpha = 0.9f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = LimeBright.copy(alpha = 0.16f)
+                        color = accent.copy(alpha = 0.16f)
                     ) {
                         Text(
                             text = "FREE",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = LimeBright,
+                            color = accent,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
                     Spacer(modifier = Modifier.width(6.dp))
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        contentDescription = "Ask Sprout",
+                        contentDescription = "Ask Hydrogen",
                         tint = TextPrimary
                     )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Quick Studio Action Pills (Games, Diary, Notes, Customize, Sign in)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                StudioQuickPill("Games", Icons.Filled.SportsEsports, Color(0xFF5AE8A8), onOpenGames)
+                StudioQuickPill("Diary", Icons.Filled.MenuBook, Color(0xFFFFD56A), onOpenDiary)
+                StudioQuickPill("Notes", Icons.Filled.StickyNote2, Color(0xFF67D4FF), onOpenStickyNotes)
+                StudioQuickPill("Style", Icons.Filled.Palette, accent, onOpenCustomize)
+                if (userEmail == null && onSignInRequest != null) {
+                    StudioQuickPill("Sign in", Icons.Filled.CloudUpload, LimeBright, onSignInRequest)
+                }
+            }
+
+            if (userEmail == null && onSignInRequest != null) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, accent.copy(alpha = 0.25f), RoundedCornerShape(16.dp))
+                        .clickable(onClick = onSignInRequest)
+                        .testTag("home_sign_in_banner"),
+                    shape = RoundedCornerShape(16.dp),
+                    color = accentPalette.container.copy(alpha = 0.55f)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CloudUpload,
+                            contentDescription = "Sign in to back up",
+                            tint = accent,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Saved on this phone only",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = "Sign in anytime — local data stays safe & merges",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = accent
+                        ) {
+                            Text(
+                                text = "Sign in",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = OnWhiteButton,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
                 }
             }
 
@@ -613,7 +762,7 @@ fun HomeFocusScreen(
                             .clip(RoundedCornerShape(26.dp))
                             .background(
                                 Brush.radialGradient(
-                                    colors = listOf(Color(0xFFB5F56B), LimeBright, Color(0xFF4F9A1A))
+                                    colors = listOf(accentPalette.primarySoft, accent, accentPalette.glow)
                                 )
                             ),
                         contentAlignment = Alignment.Center
@@ -627,6 +776,27 @@ fun HomeFocusScreen(
                     }
                 }
             }
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            // Scrollable dotted cream notebook with Water Calculator (Glass/1L) + Daily Habits checklist
+            WaterNotebookSection(
+                preferences = preferences,
+                habits = habits,
+                stickyNotesCount = stickyNotesCount,
+                diaryCount = diaryCount,
+                todayWaterConsumedMl = todayWaterConsumedMl,
+                onSetWaterConsumedMl = onSetWaterConsumedMl,
+                onSetWaterUnitMode = onSetWaterUnitMode,
+                onUpdateBodyMetrics = onUpdateBodyMetrics,
+                onToggleHabit = onToggleHabit,
+                onAddHabit = onAddHabit,
+                onDeleteHabit = onDeleteHabit,
+                onOpenStickyNotes = onOpenStickyNotes,
+                onOpenDiary = onOpenDiary,
+                onOpenGames = onOpenGames,
+                onOpenSchedule = onOpenScheduleTab
+            )
         }
     }
 
@@ -709,6 +879,35 @@ fun HomeFocusScreen(
                         }
                     }
 
+                    if (userEmail == null && onSignInRequest != null) {
+                        Button(
+                            onClick = {
+                                showProfileDialog = false
+                                onSignInRequest()
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color.White,
+                                contentColor = OnWhiteButton
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp)
+                                .testTag("profile_sign_in_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.CloudUpload,
+                                contentDescription = "Sign in with Google",
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Sign in with Google",
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -735,16 +934,6 @@ fun HomeFocusScreen(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("Sign out", color = Color(0xFFFF8A80))
-                            }
-                        } else if (onSignInRequest != null) {
-                            TextButton(
-                                onClick = {
-                                    showProfileDialog = false
-                                    onSignInRequest()
-                                },
-                                modifier = Modifier.testTag("profile_sign_in_button")
-                            ) {
-                                Text("Sign in with Google", color = LimeBright)
                             }
                         }
                     }
@@ -775,3 +964,29 @@ fun HomeFocusScreen(
 }
 
 private fun Float.coerceAtLeastZero(): Float = if (this > 0.001f) this else 0.001f
+
+@Composable
+private fun StudioQuickPill(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    tint: Color,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = ObsidianSurface,
+        border = androidx.compose.foundation.BorderStroke(1.dp, tint.copy(alpha = 0.25f)),
+        modifier = Modifier
+            .height(40.dp)
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 13.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(imageVector = icon, contentDescription = label, tint = tint, modifier = Modifier.size(16.dp))
+            Text(text = label, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), color = TextPrimary)
+        }
+    }
+}

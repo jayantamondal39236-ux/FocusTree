@@ -29,6 +29,7 @@ data class BlockerConfig(
     val limitEnabledPackages: Map<String, Int>,
     val blockYoutubeShorts: Boolean,
     val youtubeStudyMode: Boolean,
+    val strictYoutubeStudyFilter: Boolean = true,
     val blockIgReels: Boolean,
     val blockFbReels: Boolean,
     val blockWebsites: Boolean,
@@ -39,7 +40,9 @@ data class BlockerConfig(
     val focusLock: Boolean,
     val strictMode: Boolean,
     val defaultLauncherPackage: String,
-    val scheduleWindows: List<ScheduleWindow>
+    val scheduleWindows: List<ScheduleWindow>,
+    val bubbleStyle: String = "PILL",
+    val accentTheme: String = "Lime"
 ) {
     fun isAnyFocusShieldActive(cal: Calendar = Calendar.getInstance()): Boolean =
         isFocusSessionActive || scheduleWindows.any { it.isActiveNow(cal) }
@@ -57,6 +60,7 @@ object BlockerStateStore {
     private const val KEY_LIMIT_MAP = "limit_map"
     private const val KEY_BLOCK_YT_SHORTS = "block_yt_shorts"
     private const val KEY_YT_STUDY_MODE = "yt_study_mode"
+    private const val KEY_STRICT_YT_FILTER = "strict_yt_filter"
     private const val KEY_BLOCK_IG_REELS = "block_ig_reels"
     private const val KEY_BLOCK_FB_REELS = "block_fb_reels"
     private const val KEY_BLOCK_WEBSITES = "block_websites"
@@ -68,6 +72,8 @@ object BlockerStateStore {
     private const val KEY_STRICT_MODE = "strict_mode"
     private const val KEY_LAUNCHER_PKG = "launcher_pkg"
     private const val KEY_SCHEDULES = "schedules_raw"
+    private const val KEY_BUBBLE_STYLE = "bubble_style"
+    private const val KEY_ACCENT_THEME = "accent_theme"
 
     private fun prefs(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -84,6 +90,7 @@ object BlockerStateStore {
             .putString(KEY_LIMIT_MAP, serializedLimits)
             .putBoolean(KEY_BLOCK_YT_SHORTS, config.blockYoutubeShorts)
             .putBoolean(KEY_YT_STUDY_MODE, config.youtubeStudyMode)
+            .putBoolean(KEY_STRICT_YT_FILTER, config.strictYoutubeStudyFilter)
             .putBoolean(KEY_BLOCK_IG_REELS, config.blockIgReels)
             .putBoolean(KEY_BLOCK_FB_REELS, config.blockFbReels)
             .putBoolean(KEY_BLOCK_WEBSITES, config.blockWebsites)
@@ -95,6 +102,8 @@ object BlockerStateStore {
             .putBoolean(KEY_STRICT_MODE, config.strictMode)
             .putString(KEY_LAUNCHER_PKG, config.defaultLauncherPackage)
             .putString(KEY_SCHEDULES, serializedSchedules)
+            .putString(KEY_BUBBLE_STYLE, config.bubbleStyle)
+            .putString(KEY_ACCENT_THEME, config.accentTheme)
             .apply()
     }
 
@@ -134,6 +143,7 @@ object BlockerStateStore {
             limitEnabledPackages = limitMap,
             blockYoutubeShorts = p.getBoolean(KEY_BLOCK_YT_SHORTS, false),
             youtubeStudyMode = p.getBoolean(KEY_YT_STUDY_MODE, true),
+            strictYoutubeStudyFilter = p.getBoolean(KEY_STRICT_YT_FILTER, true),
             blockIgReels = p.getBoolean(KEY_BLOCK_IG_REELS, false),
             blockFbReels = p.getBoolean(KEY_BLOCK_FB_REELS, false),
             blockWebsites = p.getBoolean(KEY_BLOCK_WEBSITES, false),
@@ -144,7 +154,9 @@ object BlockerStateStore {
             focusLock = p.getBoolean(KEY_FOCUS_LOCK, false),
             strictMode = p.getBoolean(KEY_STRICT_MODE, false),
             defaultLauncherPackage = p.getString(KEY_LAUNCHER_PKG, "").orEmpty(),
-            scheduleWindows = windows
+            scheduleWindows = windows,
+            bubbleStyle = p.getString(KEY_BUBBLE_STYLE, "PILL").orEmpty().ifBlank { "PILL" },
+            accentTheme = p.getString(KEY_ACCENT_THEME, "Lime").orEmpty().ifBlank { "Lime" }
         )
     }
 }

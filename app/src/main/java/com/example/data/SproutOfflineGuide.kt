@@ -144,6 +144,8 @@ object SproutOfflineGuide {
                     • Schedule — সকাল ও সন্ধ্যার অটো-ফোকাস রুটিন যা নিজে থেকেই অ্যাপ ব্লক করে।
                     • Blocks — অ্যাপ লিমিট, Shorts/Reels ব্লক, YouTube Study Mode (Search খোলা, Home ও Shorts বন্ধ), Keyword Shield ও Uninstall Protection।
                     • Usage Stats — আজকের ও আগের দিনের সঠিক স্ক্রিন টাইম ও সাপ্তাহিক চার্ট।
+                    • Diary, Water & Games — সেশনের ছবি + স্ট্যাম্প পিন করো, ওজন/উচ্চতা অনুযায়ী জলের লক্ষ্য রাখো এবং ব্রেকে মাইন্ড-ফ্রেশ গেম খেলো।
+                    • Customization — ফ্লোটিং বার, টাইমার বাবল ও অ্যাকসেন্ট থিম নিজের মতো সাজাও।
                     সব ফিচারই সবার জন্য সম্পূর্ণ ফ্রি!
                     """.trimIndent()
                 } else {
@@ -151,8 +153,9 @@ object SproutOfflineGuide {
                     FocusTree is your 100% free, ad-free study companion:
                     • Focus — 5m to 3h timer with background service & draggable floating mini-timer bubble.
                     • Schedule — automatic daily study blocks that shield distracting apps.
-                    • Blocks — App Limits, Shorts/Reels blocker, YouTube Study Mode (Search & videos open, Shorts & Home blocked), Keyword Shield, and Uninstall Protection.
-                    • Usage Stats — accurate daily & past-day screen time with weekly breakdown.
+                    • Blocks — App Limits, Shorts/Reels blocker, YouTube Study Mode (Search & study videos open, Shorts/Home/entertainment blocked), Keyword Shield, and Uninstall Protection.
+                    • Diary, Water & Games — pin stamped session photos, track daily hydration by weight & height, and play quick focus games on breaks.
+                    • Customization Studio — customize your floating bottom bar, timer bubble shape, and accent colors.
                     Every feature is unlocked free forever!
                     """.trimIndent()
                 }
@@ -161,20 +164,20 @@ object SproutOfflineGuide {
             else -> {
                 if (isBn) {
                     """
-                    আমি Sprout (Offline Guide)! আমি তোমাকে সাহায্য করতে পারি:
+                    আমি Hydrogen (Offline Guide)! আমি তোমাকে সাহায্য করতে পারি:
                     • FocusTree কীভাবে ব্যবহার করবে ও কোন পারমিশন কী কাজ করে
                     • ৪ ঘণ্টার স্টাডি প্ল্যান বা Pomodoro টেকনিক
                     • YouTube Shorts / IG Reels আসক্তি কমানোর টিপস
-                    • Strict Mode ও Streak নিয়মাবলি
+                    • Diary, Water Calculator, Games ও Customization গাইড
                     যেকোনো একটা লিখে জিজ্ঞেস করো!
                     """.trimIndent()
                 } else {
                     """
-                    Hi! I'm Sprout (Offline Guide). Ask me about:
+                    Hi! I'm Hydrogen (Offline Guide). Ask me about:
                     • How FocusTree features & permissions work
                     • Building a 4-hour study plan or Pomodoro routine
                     • Stopping YouTube Shorts & Instagram Reels scrolling
-                    • Strict Mode & Streak rules
+                    • Diary, Water Calculator, Games & Customization tips
                     Pick a quick chip below or type your question!
                     """.trimIndent()
                 }

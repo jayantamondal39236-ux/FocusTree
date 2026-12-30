@@ -345,6 +345,30 @@ fun BlocksScreen(
             }
             item {
                 BlockToggleCard(
+                    iconKey = "yt_shorts",
+                    title = "YouTube Study Mode",
+                    subtitle = "Block Home/Subs/Shorts; keep Search & study videos open",
+                    isEnabled = preferences.youtubeStudyMode,
+                    enabledControls = !isLockedByFocusLock,
+                    onToggle = {
+                        if (!isLockedByFocusLock) onToggleSetting("youtubeStudyMode", !preferences.youtubeStudyMode)
+                    }
+                )
+            }
+            item {
+                BlockToggleCard(
+                    iconKey = "yt_shorts",
+                    title = "Strict Entertainment Filter",
+                    subtitle = "Auto-blocks movies, comedy, gaming & music videos",
+                    isEnabled = preferences.strictYoutubeStudyFilter,
+                    enabledControls = !isLockedByFocusLock,
+                    onToggle = {
+                        if (!isLockedByFocusLock) onToggleSetting("strictYoutubeStudyFilter", !preferences.strictYoutubeStudyFilter)
+                    }
+                )
+            }
+            item {
+                BlockToggleCard(
                     iconKey = "ig_reels",
                     title = "IG Reels",
                     subtitle = "Block endless Instagram scrolling",

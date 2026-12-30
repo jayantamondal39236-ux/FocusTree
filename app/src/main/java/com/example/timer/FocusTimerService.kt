@@ -324,6 +324,9 @@ class FocusTimerService : Service() {
         overlay.hide()
 
         serviceScope.launch {
+            val prefsBefore = prefsRepo.preferencesFlow.first()
+            val prevStreak = prefsBefore.currentStreakDays
+            var updatedStreak = prevStreak
             if (focusedSeconds >= 1) {
                 val (newStreak, _, _) = repo.recordCompletedSession(
                     durationSeconds = focusedSeconds,
@@ -331,10 +334,11 @@ class FocusTimerService : Service() {
                     tag = s.tag,
                     ultraFocus = s.ultraFocusEnabled
                 )
-                val prefs = prefsRepo.preferencesFlow.first()
-                prefsRepo.updateStreak(newStreak, maxOf(prefs.bestStreakDays, newStreak))
+                updatedStreak = newStreak
+                prefsRepo.updateStreak(newStreak, maxOf(prefsBefore.bestStreakDays, newStreak))
             }
             val showCelebrate = completedNaturally || focusedSeconds >= 60
+            val showPrompt = focusedSeconds >= 1 || completedNaturally
             FocusTimerStateHolder.update {
                 it.copy(
                     isActiveScreenOpen = false,
@@ -343,11 +347,16 @@ class FocusTimerService : Service() {
                     isStrictSessionActive = false,
                     elapsedSeconds = 0,
                     showSessionCompletedCelebration = showCelebrate,
+                    showSaveDiaryPrompt = showPrompt,
                     lastCompletedMinutes = if (completedNaturally) {
                         (focusedSeconds / 60).coerceAtLeast(1)
                     } else {
                         focusedSeconds / 60
-                    }
+                    },
+                    lastCompletedSeconds = focusedSeconds.coerceAtLeast(0),
+                    lastSessionCompletedNaturally = completedNaturally,
+                    lastStreakBeforeSession = prevStreak,
+                    lastSessionSavedTag = s.tag
                 )
             }
             stopForeground(STOP_FOREGROUND_REMOVE)
